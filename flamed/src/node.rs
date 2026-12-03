@@ -941,6 +941,105 @@ impl Node {
         self.store.len()
     }
 
+    /// The chain parameters, from `genesis.json`: what a block from
+    /// elsewhere is decoded under.
+    pub fn params(&self) -> ChainParams {
+        self.params
+    }
+
+    /// The height of the block with `hash` in this node's chain, genesis
+    /// included.
+    pub fn height_of(&self, hash: &BlockHash) -> Option<u64> {
+        self.txindex.height_of(hash.as_bytes())
+    }
+
+    /// A block of this node's chain, as it was archived. `None` for a block
+    /// it does not have, and for genesis, which every node derives and
+    /// nobody sends.
+    pub fn block_bytes(&mut self, hash: &BlockHash) -> Result<Option<Vec<u8>>, NodeError> {
+        match self.height_of(hash) {
+            None | Some(0) => Ok(None),
+            Some(height) => {
+                let index = usize::try_from(height - 1)
+                    .map_err(|_| NodeError::NotFound(format!("block {height}")))?;
+                Ok(self.store.read(index)?)
+            }
+        }
+    }
+
+    /// Connects a block another node made on top of this node's tip, and
+    /// archives it.
+    ///
+    /// Memory before disk, the other way round from [`Node::mint_block`]: a
+    /// block from elsewhere may be invalid, and an archived block must be one
+    /// that replays. The chain refuses an invalid block before anything is
+    /// recorded, so that costs nothing; a block that connects but cannot be
+    /// archived leaves memory ahead of disk, which is an `Archive` error the
+    /// node cannot carry on from.
+    ///
+    /// Its time is whatever the core indexer knows of its core block, if
+    /// anything.
+    pub fn accept_block(&mut self, block: &Block) -> Result<BlockHash, NodeError> {
+        let height = block.header.height;
+        let time = self.indexer.time_of(&block.header.core_block_hash)?;
+        let (hash, _rebase) = connect_block(
+            &mut self.chain,
+            &mut self.utxos,
+            &mut self.txindex,
+            &mut self.outputs,
+            &mut self.cold,
+            Some(&mut self.mempool),
+            block,
+            time,
+        )?;
+        self.store
+            .append(block)
+            .map_err(|source| NodeError::Archive {
+                height,
+                source: Box::new(source.into()),
+            })?;
+        // The rebase drops what the block spent, but a transaction that
+        // spends nothing stays valid, so the block's own transactions are
+        // taken out by id: the pool must not offer them again.
+        let confirmed: BTreeSet<[u8; 32]> = self
+            .txindex
+            .at_height(height)
+            .iter()
+            .map(|txid| txid.0)
+            .collect();
+        if self
+            .mempool
+            .entries()
+            .any(|entry| confirmed.contains(&entry.txid().0))
+        {
+            let rest: Vec<(TxID, Vec<u8>)> = self
+                .mempool
+                .entries()
+                .filter(|entry| !confirmed.contains(&entry.txid().0))
+                .map(|entry| Ok((entry.txid(), entry.transaction().to_bytes()?)))
+                .collect::<Result<_, CellError>>()?;
+            self.mempool.clear();
+            self.readmit(&rest);
+        }
+        self.settle_received();
+        Ok(hash)
+    }
+
+    /// The ids of the transactions waiting in the mempool.
+    pub fn pending_txids(&self) -> Vec<TxID> {
+        self.mempool.entries().map(|entry| entry.txid()).collect()
+    }
+
+    /// A transaction waiting in the mempool, as it would be submitted.
+    pub fn pending_tx(&self, txid: &TxID) -> Result<Option<Vec<u8>>, NodeError> {
+        self.mempool
+            .entries()
+            .find(|entry| entry.txid() == *txid)
+            .map(|entry| entry.transaction().to_bytes())
+            .transpose()
+            .map_err(NodeError::Cell)
+    }
+
     /// Mints the next block from whatever the mempool holds.
     ///
     /// The order below is the whole of this method's correctness, and the
@@ -1021,7 +1120,6 @@ impl Node {
 
     /// Hands each confirmed transaction its admission time, and forgets the
     /// times of transactions that left the pool without confirming.
-    #[cfg(any(test, feature = "devnet"))]
     fn settle_received(&mut self) {
         let pending: BTreeSet<[u8; 32]> =
             self.mempool.entries().map(|entry| entry.txid().0).collect();
@@ -1077,7 +1175,6 @@ impl Node {
 
     /// Offers a slice of the byte snapshot back to the mempool, and says
     /// how many it took. Anything refused is gone, and says so.
-    #[cfg(any(test, feature = "devnet"))]
     fn readmit(&mut self, candidates: &[(TxID, Vec<u8>)]) -> usize {
         let height = self.chain.height().saturating_add(1);
         candidates

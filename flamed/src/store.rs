@@ -109,6 +109,22 @@ impl BlockStore {
         Ok(())
     }
 
+    /// The bytes of archived block `index`, counted from 0, as they were
+    /// appended; `None` past the end. Height `h` is index `h - 1`: genesis
+    /// is derived, never archived.
+    pub fn read(&mut self, index: usize) -> Result<Option<Vec<u8>>, StoreError> {
+        let Some(&offset) = self.offsets.get(index) else {
+            return Ok(None);
+        };
+        let mut prefix = [0u8; 8];
+        self.read_exact_at(&mut prefix, offset)?;
+        let size = usize::try_from(u64::from_le_bytes(prefix))
+            .map_err(|_| StoreError::Truncated { offset })?;
+        let mut bytes = vec![0u8; size];
+        self.read_exact_at(&mut bytes, offset + 8)?;
+        Ok(Some(bytes))
+    }
+
     /// How many blocks are archived.
     pub fn len(&self) -> usize {
         self.offsets.len()

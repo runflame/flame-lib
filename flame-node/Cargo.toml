@@ -1,0 +1,21 @@
+[package]
+name = "flame-node"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "A Flame full node prototype: flamed's chain over deflagation links, exchanging blocks and transactions"
+publish = false
+
+[dependencies]
+deflagation = { path = "../../deflagation" }
+deflagation-noise = { path = "../../deflagation/noise" }
+deflagation-quic = { path = "../../deflagation/quic" }
+flamechain = { path = "../flamechain" }
+flamed = { path = "../flamed", features = ["devnet"] }
+flamevm = { path = "../flamevm" }
+rand = { version = "0.10.4", default-features = false, features = ["std_rng", "sys_rng"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "net", "sync", "time"] }
+tokio-util = "0.7"
+
+[dev-dependencies]
+tempfile = "3"

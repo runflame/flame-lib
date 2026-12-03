@@ -34,6 +34,7 @@ pub struct TxIndex {
     txs: BTreeMap<[u8; 32], TxRecord>,
     by_height: BTreeMap<u64, Vec<TxID>>,
     blocks: BTreeMap<u64, BlockSummary>,
+    heights: BTreeMap<[u8; 32], u64>,
 }
 
 impl TxIndex {
@@ -81,7 +82,13 @@ impl TxIndex {
 
     /// Adds a header after the block has been accepted.
     pub fn insert_block(&mut self, block: BlockSummary) {
+        self.heights.insert(block.id.0, block.header.height);
         self.blocks.insert(block.header.height, block);
+    }
+
+    /// The height of the block with this hash, genesis included.
+    pub fn height_of(&self, hash: &[u8; 32]) -> Option<u64> {
+        self.heights.get(hash).copied()
     }
 
     /// Header at an exact height.
