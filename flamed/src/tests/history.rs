@@ -166,7 +166,7 @@ fn history_pages_both_ways_from_its_cursors() {
     assert_eq!(heights(&caught.entries), [1]);
     assert_eq!(caught.entries[0].spent[0].id.0, genesis_id);
     assert_eq!(caught.entries[0].created[0].id.0, change0);
-    assert_eq!(caught.entries[0].time, node.block_time(1));
+    assert_eq!(caught.entries[0].time, node.block_time(1).expect("reads"));
     assert_eq!(caught.entries[0].others_created, waiting.others_created);
     let b_side = node
         .history(&addresses(&b, &[(RECEIVING, 0)]), None, 10, false)

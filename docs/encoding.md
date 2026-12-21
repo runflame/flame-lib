@@ -211,16 +211,23 @@ struct Block { header: ^BlockHeader, transactions: ^Cell }
 struct BlockTx { gas: U64, tx: ^Tx, proofs: ^Cell }
 struct BlockHeader {
     version: U32, height: U64, core_block: Hash, parent: Hash,
-    witnesses: Hash, effects: Hash, contracts: Hash, actors: Hash,
-    available_storage_units: U64,
+    witnesses: Hash, effects: Hash, state: ^StateCommitment, time: Time,
 }
+struct StateCommitment {
+    contracts: Hash, actors: Hash, available_storage_units: U64, blocks: Hash,
+}
+// A flag byte: 0 for no time, or 1 then the U64 time.
+enum Time: U8 { None = 0, Some(U64) = 1 }
 enum ExecutionKind: U8 { External = 0, Internal = 1, Failed = 2 }
 struct ExecutionRecord { kind: ExecutionKind, txid: Hash }
 struct SequenceHeader { count: U32 }
 // Optional Trie ref; consecutive U32 BE keys, expected-type leaves.
 ```
 
-BlockHash is the BlockHeader CellID.
+BlockHash is the CellID of the header's `Named` cell: height, slot, parent,
+size, time and a hash of the rest of the header. BFT signs it. `blocks` is the
+root of the Utreexo forest of the ids of the blocks below, its leaves
+`BlockLeaf(id)`, each block adding its parent's.
 Witness root is the transaction sequence's factual ID; effects root is the
 execution-record sequence's factual ID. Block transport uses CellEnvelope.
 

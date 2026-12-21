@@ -8,10 +8,13 @@
 mod actor;
 mod block;
 mod contract;
+mod database;
 mod history;
 mod node;
 mod rpc;
+mod snapshot;
 mod times;
+mod traced;
 mod transactions;
 mod unspent;
 
@@ -119,7 +122,7 @@ pub(crate) fn devnet<K: AccountKey>(dir: &Path, a: &Account<K>) -> (GenesisFile,
         block_interval_secs: 15,
         minimum_fee: 0,
         indexer_dir: None,
-        cold_path: None,
+        checkpoint_blocks: 1_000,
     };
     (genesis, cfg)
 }
@@ -179,7 +182,7 @@ pub(crate) fn submitted(packaged: &BlockTx) -> Vec<u8> {
 
 /// The proof the node holds for a contract it believes is unspent.
 pub(crate) fn live(node: &Node, id: &ContractID) -> Proof {
-    match node.proof(id) {
+    match node.proof(id).expect("reads") {
         ProofStatus::Unspent(proof) => proof,
         other => panic!("expected {} to be unspent, got {other:?}", hex::encode(id)),
     }
@@ -212,8 +215,9 @@ pub(crate) fn received<K: ViewingKey>(
 pub(crate) fn contract_of(node: &Node, id: &ContractID) -> Contract {
     let record = node
         .contract(id)
+        .expect("reads")
         .unwrap_or_else(|| panic!("the node has contract {}", hex::encode(id)));
-    contract_from_bytes(&node.read_cold(record.contract).expect("cold.bin reads"))
+    contract_from_bytes(&node.read_blob(record.contract).expect("reads"))
         .expect("canonical contract bytes decode")
 }
 
@@ -296,51 +300,28 @@ mod store {
     }
 }
 
-/// `cold.bin` is a cache: what matters is that it never serves wrong bytes,
-/// and that a node that lost it is a restart away from a whole one.
-mod cold {
-    use std::fs::OpenOptions;
-    use std::os::unix::fs::FileExt;
-
+/// Blobs: the bytes the indexes keep once each, by their hash.
+mod blob {
     use tempfile::TempDir;
 
-    use crate::cold::{ColdError, ColdStore};
+    use crate::db::{Database, Redb, Write};
+    use crate::index::Blob;
 
     #[test]
-    fn blobs_read_back_and_a_flipped_byte_is_refused() {
+    fn blobs_read_back_and_the_same_bytes_are_kept_once_under_one_name() {
         let dir = TempDir::new().expect("temp dir");
-        let path = dir.path().join("cold.bin");
-        let mut cold = ColdStore::create(&path).expect("create");
-        let first = cold.put(b"first").expect("put");
-        let empty = cold.put(b"").expect("put");
-        let second = cold.put(b"second").expect("put");
-        assert_eq!(cold.get(first).unwrap(), b"first");
-        assert_eq!(cold.get(empty).unwrap(), b"");
-        assert_eq!(cold.get(second).unwrap(), b"second");
+        let db = Redb::open(&dir.path().join("db")).expect("opens");
+        let mut write = db.write().expect("writes");
+        let first = Blob::put(&mut write, b"first").expect("put");
+        let empty = Blob::put(&mut write, b"").expect("put");
+        let again = Blob::put(&mut write, b"first").expect("put");
+        assert_eq!(first, again);
+        assert_ne!(first, empty);
+        write.commit().expect("commits");
 
-        let file = OpenOptions::new().write(true).open(&path).expect("open");
-        file.write_all_at(b"S", 5).expect("write");
-        assert!(matches!(
-            cold.get(second),
-            Err(ColdError::Corrupt { offset: 5 })
-        ));
-        assert_eq!(cold.get(first).unwrap(), b"first");
-
-        file.set_len(3).expect("truncate");
-        assert!(matches!(
-            cold.get(first),
-            Err(ColdError::Corrupt { offset: 0 })
-        ));
-    }
-
-    #[test]
-    fn a_new_store_leaves_an_open_one_reading_its_own_file() {
-        let dir = TempDir::new().expect("temp dir");
-        let path = dir.path().join("cold.bin");
-        let mut old = ColdStore::create(&path).expect("create");
-        let blob = old.put(b"old").expect("put");
-        let new = ColdStore::create(&path).expect("replace");
-        assert!(new.is_empty());
-        assert_eq!(old.get(blob).unwrap(), b"old");
+        let read = db.read().expect("reads");
+        assert_eq!(first.get(&read).expect("reads"), b"first");
+        assert_eq!(empty.get(&read).expect("reads"), b"");
+        assert!(Blob([0; 32]).get(&read).is_err(), "a name of nothing kept");
     }
 }

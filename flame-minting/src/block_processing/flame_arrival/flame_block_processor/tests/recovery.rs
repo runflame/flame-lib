@@ -138,6 +138,17 @@ impl FaultJournal {
     }
 }
 
+/// The tip after every endorsement is gone: root and arriving weigh the same, and of equal weights the lower hash
+/// wins (`get_block_tip_with_most_weight`).
+fn unendorsed_tip(root: &Block, arriving: &Block) -> BlockTip {
+    let (root, arriving) = (root.header.block_tip(), arriving.header.block_tip());
+    if root.hash < arriving.hash {
+        root
+    } else {
+        arriving
+    }
+}
+
 fn restart(processor: Processor) -> Processor {
     FlameBlockProcessor::new(
         processor.engine,
@@ -389,7 +400,7 @@ async fn btc_rollback_preserves_surviving_endorsements_without_replaying_arrival
     );
     assert_eq!(
         canonical.get_tip().await.unwrap(),
-        Some(fixture.root.header.block_tip())
+        Some(unendorsed_tip(&fixture.root, &fixture.arriving))
     );
 }
 
@@ -613,7 +624,7 @@ async fn indexer_continues_a_reorg_from_the_cursor_recovered_after_a_rollback_fa
     );
     assert_eq!(
         canonical.get_tip().await.unwrap(),
-        Some(fixture.root.header.block_tip())
+        Some(unendorsed_tip(&fixture.root, &fixture.arriving))
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }

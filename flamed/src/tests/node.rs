@@ -44,7 +44,7 @@ fn a_node_serves_two_wallets_across_five_blocks() {
     let mut node = Node::open(&genesis, &cfg).expect("open");
     let genesis_id = genesis.contracts[0].id.0;
     assert_eq!(node.tip().height, 0);
-    assert_eq!(node.utxo_count(), 1);
+    assert_eq!(node.utxo_count().expect("reads"), 1);
     let genesis_proof = live(&node, &genesis_id);
     assert!(
         node.verify_proof(&genesis_id, &genesis_proof),
@@ -64,17 +64,17 @@ fn a_node_serves_two_wallets_across_five_blocks() {
     let a_change_id = paying(&contracts, &a, CHANGE, 0).id();
 
     let txid = node.submit(&submitted(&packaged)).expect("A's payment");
-    assert_eq!(node.tx_status(&txid), TxStatus::Mempool);
+    assert_eq!(node.tx_status(&txid).expect("reads"), TxStatus::Mempool);
     assert_eq!(node.mempool_len(), 1);
 
     node.mint_block().expect("block 1");
-    match node.tx_status(&txid) {
+    match node.tx_status(&txid).expect("reads") {
         TxStatus::Confirmed { height, .. } => assert_eq!(height, 1),
         other => panic!("expected the payment to be confirmed, got {other:?}"),
     }
     assert!(
         matches!(
-            node.proof(&genesis_id),
+            node.proof(&genesis_id).expect("reads"),
             ProofStatus::Spent { height: 1, .. }
         ),
         "the allocation was spent at height 1"
@@ -107,7 +107,7 @@ fn a_node_serves_two_wallets_across_five_blocks() {
         "an empty block leaves every proof exactly where it was"
     );
 
-    // 5. A restart rebuilds all of it from blocks.bin alone.
+    // 5. A restart reads all of it from the database.
     let tip_before = node.tip();
     let b_bytes_before = proof_bytes(&live(&node, &b_id));
     let change_bytes_before = proof_bytes(&live(&node, &a_change_id));
@@ -121,7 +121,7 @@ fn a_node_serves_two_wallets_across_five_blocks() {
     assert_eq!(
         proof_bytes(&live(&node, &a_change_id)),
         change_bytes_before,
-        "a proof rebuilt by replay is the one built block by block"
+        "a proof read off the forest reopened is the one built block by block"
     );
 
     // 6. A sweeps its own change. This block deletes a leaf and inserts
@@ -141,7 +141,7 @@ fn a_node_serves_two_wallets_across_five_blocks() {
     node.submit(&submitted(&packaged)).expect("A's sweep");
     node.mint_block().expect("block 4");
     assert!(matches!(
-        node.proof(&a_change_id),
+        node.proof(&a_change_id).expect("reads"),
         ProofStatus::Spent { height: 4, .. }
     ));
 
@@ -178,7 +178,7 @@ fn a_node_serves_two_wallets_across_five_blocks() {
     );
 
     // Then with the proof the node holds, fetched through the batched form.
-    let batched = node.proofs(&[b_id, a_recv1_id]);
+    let batched = node.proofs(&[b_id, a_recv1_id]).expect("reads");
     assert_eq!(batched.len(), 2);
     let ProofStatus::Unspent(b_proof_now) = &batched[0].1 else {
         panic!("B's contract is unspent");
@@ -372,7 +372,7 @@ fn the_shipped_devnet_has_the_documented_genesis_hash() {
     let genesis = crate::genesis::derive(&shipped).expect("derive the shipped genesis");
     assert_eq!(
         hex::encode(genesis.genesis_hash.0),
-        "be80ff0cc5819a66fbc57c13891f682abb45df0d2bdf97d71af5a626c68788fc",
+        "563be4e6c7091c4b559dba0fc2b9ff7848470841843e9fd623f3f0447d7c6eb3",
         "update flamed.md's recorded session along with this value"
     );
     let ids: Vec<_> = genesis
@@ -389,12 +389,18 @@ fn the_shipped_devnet_has_the_documented_genesis_hash() {
         hex::encode(ids[0]),
         "373dbd58201b17f6fb216ed0a0228e1695927a8d8e449cda66941fbfd37cea3c",
     );
+    // A live node stamps its clock; at time 0 block 1 is a fixed vector.
     let block = chain
-        .build_block(crate::node::core_block_hash(1), Vec::new())
+        .build_block_at(
+            crate::node::core_block_hash(1),
+            flamechain::Slot::default(),
+            Some(0),
+            Vec::new(),
+        )
         .unwrap();
     assert_eq!(
         hex::encode(block.header.id().into_bytes()),
-        "1941e030099e5a7729ccc499743369501696408ccfdcb93ff0d9969e54e2f45b",
+        "a0db57181e30664bb5f4d100900e2602365bbd0bfb043955b9215b5e1d14c2a0",
     );
 }
 

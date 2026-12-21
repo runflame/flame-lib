@@ -28,6 +28,7 @@ members = [
     "flame-storage",
     "demo-consensus/backend",
     "flame-node",
+    "flame-btc",
 ]
 
 # Use the runflame fork of merlin to enable its `dynamic-labels`

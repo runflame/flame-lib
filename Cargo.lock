@@ -1155,10 +1155,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "decaf448"
+version = "0.1.0"
+dependencies = [
+ "cpufeatures 0.2.17",
+ "curve25519-dalek-derive",
+ "rand_core 0.6.4",
+ "serde",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
 name = "deflagation"
 version = "0.1.0"
 dependencies = [
  "rand_core 0.10.1",
+]
+
+[[package]]
+name = "deflagation-bft"
+version = "0.1.0"
+dependencies = [
+ "rand 0.10.4",
+ "rand_distr",
 ]
 
 [[package]]
@@ -1331,6 +1351,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484"
 
 [[package]]
+name = "flame-btc"
+version = "0.1.0"
+dependencies = [
+ "bitcoin",
+ "flame-btc",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "flame-chain-service"
 version = "0.1.0"
 dependencies = [
@@ -1360,13 +1390,17 @@ dependencies = [
 name = "flame-node"
 version = "0.1.0"
 dependencies = [
+ "decaf448",
  "deflagation",
+ "deflagation-bft",
  "deflagation-noise",
  "deflagation-quic",
+ "flame-btc",
  "flamechain",
  "flamed",
  "flamevm",
  "rand 0.10.4",
+ "starsig 0.1.0",
  "tempfile",
  "tokio",
  "tokio-util",
@@ -1431,6 +1465,7 @@ dependencies = [
  "jsonrpsee",
  "rand 0.8.8",
  "readerwriter",
+ "redb",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2320,6 +2355,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3eaf3ede3fee6db1a4c2ee091bf8a8b4dccdc6d17f656fb07896ee72867612f2"
 
 [[package]]
+name = "libm"
+version = "0.2.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2436,7 +2477,7 @@ dependencies = [
  "merlin",
  "rand 0.8.8",
  "serde",
- "starsig",
+ "starsig 0.2.1",
  "subtle",
  "thiserror 1.0.69",
 ]
@@ -2467,6 +2508,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
 dependencies = [
  "autocfg",
+ "libm",
 ]
 
 [[package]]
@@ -2858,6 +2900,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
+name = "rand_distr"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4d431c2703ccf129de4d45253c03f49ebb22b97d6ad79ee3ecfc7e3f4862c1d8"
+dependencies = [
+ "num-traits",
+ "rand 0.10.4",
+]
+
+[[package]]
 name = "rand_os"
 version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2925,6 +2977,15 @@ version = "0.1.0"
 dependencies = [
  "bytes 0.5.6",
  "merlin",
+]
+
+[[package]]
+name = "redb"
+version = "5.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef6032b210f6fbd634cb44e40f960d25b7b48f93f7e6a7d4b4e30692f5c7717c"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -3478,6 +3539,19 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+[[package]]
+name = "starsig"
+version = "0.1.0"
+dependencies = [
+ "decaf448",
+ "hex",
+ "merlin",
+ "rand 0.8.8",
+ "rand_core 0.6.4",
+ "serde",
+ "thiserror 1.0.69",
+]
 
 [[package]]
 name = "starsig"

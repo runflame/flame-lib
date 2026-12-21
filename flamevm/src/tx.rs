@@ -92,6 +92,23 @@ pub(crate) fn pruned_log(entries: &[TxEntry]) -> Result<Cell, CellError> {
     Cell::from_pruned(1, vec![log.hash(0)?], vec![log.depth(0)?])
 }
 
+/// Checks that `body`, an external transaction's [`ExternalTx::log_proof`], proves its log to be `log` to one who knows
+/// its id `txid`: the body's hash a level below its own is the id, and the log it commits to is `log`.
+pub fn check_log_proof(txid: &TxID, body: &Cell, log: &TxLog) -> Result<(), CellError> {
+    let level = body
+        .level()
+        .checked_sub(1)
+        .ok_or(CellError::InvalidFormat)?;
+    if body.hash(level)? != txid.0 {
+        return Err(CellError::InvalidFormat);
+    }
+    let decoded = wire::TxBody::from_cell(body, &mut ())?;
+    if decoded.log.reference().commitment() != pruned_log(log.entries())?.commitment() {
+        return Err(CellError::InvalidFormat);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 fn body_cell(
     header: TxHeader,
@@ -173,6 +190,23 @@ impl ExternalTx {
             return Err(CellError::InvalidFormat);
         }
         Ok(body)
+    }
+
+    /// What proves its log to one who knows only its id: its body, the program pruned a level above the body's own,
+    /// so the body's hash at its own level, the id, stays. See [`check_log_proof`].
+    pub fn log_proof(&self) -> Result<Cell, CellError> {
+        let body = self.body()?;
+        let level = body.level().checked_add(1).ok_or(CellError::InvalidLevel)?;
+        let program = transaction_program(&self.program()?, &self.witnesses)?.prune(level)?;
+        wire::TxBody {
+            header: wire::TxHeader {
+                version: self.header.version,
+                locktime: self.header.locktime,
+            },
+            program: program.into(),
+            log: cells::ctl::Ref::from_reference(self.log_commitment.clone().into()),
+        }
+        .to_cell()
     }
 
     /// Factual root ID including the signature and R1CS proof.
@@ -1007,6 +1041,27 @@ mod envelope_tests {
             b.verify(Limits { gas: 1_000_000 }),
             Err(VMError::InvalidR1CSProof)
         ));
+    }
+
+    #[test]
+    fn the_log_proof_of_a_transaction_proves_its_log_to_its_id() {
+        let tx = build(ScriptBuilder::new().nop());
+        let log = tx.verify(Limits { gas: 1_000_000 }).unwrap();
+        let proof = tx.log_proof().unwrap();
+        assert!(
+            proof.refs()[0].as_resident().unwrap().is_pruned(),
+            "the program"
+        );
+        check_log_proof(&tx.txid, &proof, &log).unwrap();
+
+        let other = build(ScriptBuilder::new().nop().nop());
+        assert!(check_log_proof(&other.txid, &proof, &log).is_err());
+        assert!(!log.entries().is_empty());
+        assert!(check_log_proof(&tx.txid, &proof, &TxLog(Vec::new())).is_err());
+        assert!(
+            check_log_proof(&tx.txid, &tx.body().unwrap(), &log).is_err(),
+            "a body not pruned proves nothing at the level below its own"
+        );
     }
 
     #[test]

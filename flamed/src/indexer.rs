@@ -1,17 +1,12 @@
 //! The core chain, as this node sees it: through an indexer.
 //!
-//! Every Flame header commits a `core_block_hash`, and the Bitcoin block it
-//! names carries the time a Flame block is shown with. A Flame header has
-//! no time of its own, so the node asks an indexer for both: which core
-//! block to anchor the next block to, and later, what time a core block it
-//! anchored to had.
+//! Every Flame header commits a `core_block_hash`. The minter asks an
+//! indexer which core block to anchor the next block to, and stamps the block
+//! with that core block's time, or its parent's if that is later; the time
+//! is then in the header, and the indexer is not asked again.
 //!
-//! The node keeps those times only in memory, in its block index. The
-//! indexer is what remembers them, so a node that restarts and replays its
-//! archive asks the indexer again for every block and ends up with the same
-//! times it had.
-//!
-//! `MockIndexer` is the only implementation. There is no Bitcoin behind it:
+//! `MockIndexer` is flamed's own implementation (flame-node's embedded
+//! Bitcoin node is another). There is no Bitcoin behind it:
 //! the hash it anchors to is `core_block_hash(height)`, as before, and the
 //! time is this machine's clock when it first saw that height. It keeps its
 //! own table in its own directory, apart from `blocks.bin`, so an
@@ -164,4 +159,7 @@ pub enum CoreError {
     /// The filesystem.
     #[error(transparent)]
     Io(#[from] io::Error),
+    /// It has no core block to anchor to yet, as while it syncs.
+    #[error("no core block to anchor to: {0}")]
+    Unavailable(String),
 }

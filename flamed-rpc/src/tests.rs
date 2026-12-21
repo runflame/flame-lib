@@ -239,6 +239,7 @@ fn a_block_preserves_execution_categories_links_and_exact_fees() {
                     contracts: [0x55; 32],
                     actors: [0x44; 32],
                     available_storage_units: 8192,
+                    blocks: [0x88; 32],
                 },
             },
             time: Some(1_760_000_000),
@@ -273,7 +274,7 @@ fn a_block_preserves_execution_categories_links_and_exact_fees() {
                     "effects_root": "33".repeat(32),
                     "state": {
                         "contracts": "55".repeat(32), "actors": "44".repeat(32),
-                        "available_storage_units": 8192
+                        "available_storage_units": 8192, "blocks": "88".repeat(32)
                     }
                 },
                 "time": 1_760_000_000,

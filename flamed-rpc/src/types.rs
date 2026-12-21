@@ -723,6 +723,9 @@ pub struct StateCommitment {
     pub actors: [u8; 32],
     /// Available storage units committed by the block.
     pub available_storage_units: u64,
+    /// Utreexo root over the ids of every block below this one.
+    #[serde(with = "crate::codec::hex32")]
+    pub blocks: [u8; 32],
 }
 
 /// The complete block header. Block headers contain no timestamp.

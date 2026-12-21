@@ -141,7 +141,7 @@ impl FlamedApiServer for FlamedRpc {
     }
 
     async fn proof(&self, id: ContractId) -> RpcResult<ProofResult> {
-        self.with_node(move |node| Ok(proof_result(node.proof(&id.0))))
+        self.with_node(move |node| Ok(proof_result(node.proof(&id.0)?)))
             .await
     }
 
@@ -153,7 +153,7 @@ impl FlamedApiServer for FlamedRpc {
         self.with_node(move |node| {
             let raw: Vec<_> = ids.iter().map(|id| id.0).collect();
             Ok(node
-                .proofs(&raw)
+                .proofs(&raw)?
                 .into_iter()
                 .map(|(id, status)| (ContractId(id), proof_result(status)))
                 .collect())
@@ -165,15 +165,15 @@ impl FlamedApiServer for FlamedRpc {
         let snapshot = self
             .with_node(move |node| {
                 let record = node
-                    .contract(&id.0)
+                    .contract(&id.0)?
                     .ok_or_else(|| NodeError::UnknownContract(id.to_string()))?;
-                let status = proof_result(node.proof(&id.0));
+                let status = proof_result(node.proof(&id.0)?);
                 let tip = node.tip();
                 Ok(ContractResult {
                     height: record.height,
                     txid: TxId(record.txid.0),
                     predicate: PredicatePoint(record.predicate),
-                    bytes: ContractEnvelope(node.read_cold(record.contract)?),
+                    bytes: ContractEnvelope(node.read_blob(record.contract)?),
                     created_block: node.block_summary(record.height)?.id,
                     status,
                     tip: TipResult {
@@ -200,7 +200,7 @@ impl FlamedApiServer for FlamedRpc {
 
     async fn tx_status(&self, txid: TxId) -> RpcResult<TxStatusResult> {
         self.with_node(move |node| {
-            Ok(match node.tx_status(&flamevm::TxID(txid.0)) {
+            Ok(match node.tx_status(&flamevm::TxID(txid.0))? {
                 TxStatus::Unknown => TxStatusResult::Unknown,
                 TxStatus::Mempool => TxStatusResult::Mempool,
                 TxStatus::Confirmed { height, block } => TxStatusResult::Confirmed {

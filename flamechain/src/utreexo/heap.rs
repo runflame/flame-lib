@@ -13,6 +13,18 @@ pub struct Heap<T: Clone> {
 #[derive(Copy, Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct HeapIndex(usize);
 
+impl HeapIndex {
+    /// The index of the item at `at`.
+    pub(super) fn new(at: usize) -> Self {
+        Self(at)
+    }
+
+    /// Where its item is.
+    pub(super) fn at(self) -> usize {
+        self.0
+    }
+}
+
 pub struct HeapCheckpoint {
     prev: usize,
     curr: usize,
@@ -49,6 +61,16 @@ impl<T: Clone> Heap<T> {
     pub fn commit(&mut self, checkpoint: HeapCheckpoint) {
         assert!(self.checkpoint == checkpoint.curr);
         self.checkpoint = checkpoint.prev;
+    }
+
+    /// Where its checkpoint is, and every item: what a heap's bytes hold.
+    pub(super) fn parts(&self) -> (usize, &[T]) {
+        (self.checkpoint, &self.items)
+    }
+
+    /// The heap of `parts`.
+    pub(super) fn from_parts(checkpoint: usize, items: Vec<T>) -> Self {
+        Self { checkpoint, items }
     }
 
     /// Adds an item to the heap.

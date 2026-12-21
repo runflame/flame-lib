@@ -49,7 +49,7 @@ pub use value::Value;
 pub use verifier::Verifier;
 
 pub use tx::{
-    EffectID, ExternalTx, InternalTx, Limits, SigningInstructions, TxEntry, TxHeader, TxID, TxLog,
+    EffectID, ExternalTx, check_log_proof, InternalTx, Limits, SigningInstructions, TxEntry, TxHeader, TxID, TxLog,
     TxMetrics, UnsignedTx,
 };
 #[cfg(feature = "debugger")]

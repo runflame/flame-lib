@@ -282,15 +282,18 @@ pub struct NodeConfig {
     /// purpose: it stands in for a separate service.
     #[serde(default)]
     pub indexer_dir: Option<PathBuf>,
-    /// Where the indexes keep the bytes they seldom read;
-    /// `<data_dir>/cold.bin` by default. A cache that every start rebuilds,
-    /// so it can live on a scratch disk.
-    #[serde(default)]
-    pub cold_path: Option<PathBuf>,
+    /// How many blocks apart the chain's state is checkpointed in the database. Opening replays the blocks since the
+    /// last checkpoint, so this bounds that; each checkpoint writes the actors touched since the one before.
+    #[serde(default = "default_checkpoint_blocks")]
+    pub checkpoint_blocks: u64,
 }
 
 fn default_block_interval_secs() -> u64 {
     15
+}
+
+fn default_checkpoint_blocks() -> u64 {
+    1_000
 }
 
 impl NodeConfig {
@@ -299,6 +302,9 @@ impl NodeConfig {
         let config: NodeConfig = toml::from_str(&read(path)?)?;
         if config.block_interval_secs == 0 {
             return Err(ConfigError::BlockInterval);
+        }
+        if config.checkpoint_blocks == 0 {
+            return Err(ConfigError::CheckpointBlocks);
         }
         Ok(config)
     }
@@ -322,16 +328,20 @@ impl NodeConfig {
             .unwrap_or_else(|| self.data_dir.join("indexer"))
     }
 
-    /// Where the indexes keep the bytes they seldom read.
-    pub fn cold_path(&self) -> PathBuf {
-        self.cold_path
-            .clone()
-            .unwrap_or_else(|| self.data_dir.join("cold.bin"))
+    /// Where this node keeps its database: the indexes, the unspent set and its forests, and checkpoints of the
+    /// chain's state.
+    pub fn db_path(&self) -> PathBuf {
+        self.data_dir.join("node.redb")
     }
 
     /// Where this node archives blocks.
     pub fn blocks_path(&self) -> PathBuf {
         self.data_dir.join("blocks.bin")
+    }
+
+    /// Where this node keeps the snapshot it opens from, if it opens from one rather than from genesis.
+    pub fn snapshot_path(&self) -> PathBuf {
+        self.data_dir.join("snapshot.bin")
     }
 }
 
@@ -362,4 +372,7 @@ pub enum ConfigError {
     /// A block interval of zero, which is not a way to say anything.
     #[error("block_interval_secs must be at least 1; omit it for the default")]
     BlockInterval,
+    /// Checkpoints zero blocks apart.
+    #[error("checkpoint_blocks must be at least 1; omit it for the default")]
+    CheckpointBlocks,
 }

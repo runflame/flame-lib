@@ -10,9 +10,9 @@ use flamed_rpc::{
 #[cfg(test)]
 use flamevm::ActorID;
 use flamevm::{
-    ActorAddress, Anchor, Cell, CellDecode, CellEncode, CellEnvelope, CellError, CellIndex,
-    CellRef, CellSlice, Contract, Instruction, Predicate, Scalar, Trie, TxEntry, Value, read_cell,
-    resolve_cell,
+    read_cell, resolve_cell, ActorAddress, Anchor, Cell, CellDecode, CellEncode, CellEnvelope,
+    CellError, CellIndex, CellRef, CellSlice, Contract, Instruction, Predicate, Scalar, Trie,
+    TxEntry, Value,
 };
 
 /// Decodes an archived contract's public payload.
@@ -501,11 +501,9 @@ mod tests {
         };
         assert_eq!(*id, CellId(root.id()));
         assert_eq!(cells.len(), 2);
-        assert!(
-            cells
-                .iter()
-                .any(|cell| cell.id == CellId(child.id()) && cell.data == [9])
-        );
+        assert!(cells
+            .iter()
+            .any(|cell| cell.id == CellId(child.id()) && cell.data == [9]));
     }
     use curve25519_dalek::constants::RISTRETTO_BASEPOINT_COMPRESSED;
     use flamevm::{CellBuilder, CellIndex, CellValue, ClearToken, Dict, Message, TxHeader, TxLog};
@@ -592,11 +590,9 @@ mod tests {
                         .collect::<Vec<_>>()
                 );
             }
-            assert!(
-                cells
-                    .iter()
-                    .any(|c| c.refs.iter().any(|r| !expected_cells.contains(&r.0)))
-            );
+            assert!(cells
+                .iter()
+                .any(|c| c.refs.iter().any(|r| !expected_cells.contains(&r.0))));
             let json = serde_json::to_value(&decoded).unwrap();
             assert_eq!(
                 serde_json::from_value::<Vec<RpcTxEntry>>(json).unwrap(),

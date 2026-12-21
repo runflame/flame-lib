@@ -242,7 +242,7 @@ fn transaction_pages_follow_execution_order_across_blocks_and_replay() {
 }
 
 #[test]
-fn transaction_details_preserve_effects_and_location_after_replay() {
+fn transaction_details_preserve_effects_location_and_admission_after_reopening() {
     let dir = TempDir::new().unwrap();
     let (genesis, cfg) = devnet(dir.path(), &account(&SEED_A));
     let mut node = Node::open(&genesis, &cfg).unwrap();
@@ -310,8 +310,8 @@ fn transaction_details_preserve_effects_and_location_after_replay() {
         .iter()
         .any(|e| matches!(e, RpcTxEntry::Output { .. })));
     drop(node);
-    // The block times come back from the core indexer. The admission times
-    // were this node's memory, and a replay has none of it.
+    // Everything, the admission times this node kept once each transaction
+    // confirmed included, is in its database and there after reopening.
     let node = Node::open(&genesis, &cfg).unwrap();
     for detail in details {
         assert!(detail.block_time.is_some());
@@ -319,14 +319,7 @@ fn transaction_details_preserve_effects_and_location_after_replay() {
             detail.received_at.is_some(),
             detail.summary.execution == ExecutionData::External
         );
-        let replayed = TransactionResult {
-            received_at: None,
-            ..detail
-        };
-        assert_eq!(
-            node.transaction(replayed.summary.id, true).unwrap(),
-            replayed
-        );
+        assert_eq!(node.transaction(detail.summary.id, true).unwrap(), detail);
     }
 }
 

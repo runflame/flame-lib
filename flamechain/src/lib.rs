@@ -1,15 +1,19 @@
 use std::fmt;
 
+pub mod base;
 pub mod block;
 pub mod codec;
 pub mod mempool;
+pub mod origin;
+pub mod parts;
 pub mod storage;
 pub mod utreexo;
 pub mod validation;
 
 pub use block::{
-    AppliedBlock, Block, BlockHeader, BlockLimits, BlockTx, Blockchain, ChainError, ChainParams,
-    CoreBlockHeader, ContractLeaf, ExecutionKind, ExecutionRecord, ReorgOutcome, StateCommitment,
+    AppliedBlock, Block, BlockHeader, BlockLeaf, BlockLimits, BlockTx, Blockchain, ChainError,
+    ChainParams, Checkpoint, ContractLeaf, CoreBlockHeader, ExecutionKind, ExecutionRecord, Named,
+    ReorgOutcome, Slot, StateCommitment,
 };
 pub use mempool::{Mempool, MempoolEntry, MempoolError, MempoolPolicy, RebaseReport};
 pub use storage::{ActorInfo, Lease, SPARKS_PER_FLAME, StorageError, StorageParams, StoredActor};

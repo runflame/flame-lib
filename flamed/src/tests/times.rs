@@ -1,5 +1,5 @@
-//! Times: a block's from the core indexer, a transaction's from its
-//! signer and from this node's mempool.
+//! Times: a block's from its header, which the minter stamps with its core
+//! block's time; a transaction's from its signer and from this node's mempool.
 
 use std::fs;
 
@@ -13,7 +13,7 @@ use crate::indexer::{core_block_hash, unix_now, CoreBlock, CoreError, CoreIndexe
 const SIGNED_AT: u32 = 1_800_000_000;
 
 #[test]
-fn block_times_come_from_the_indexer_and_survive_a_restart() {
+fn block_times_are_the_core_blocks_in_the_header_and_survive_a_restart() {
     let dir = TempDir::new().unwrap();
     let (genesis, cfg) = devnet(dir.path(), &account(&SEED_A));
     let since = unix_now();
@@ -22,8 +22,10 @@ fn block_times_come_from_the_indexer_and_survive_a_restart() {
     node.mint_block().unwrap();
 
     // Genesis anchors to no core block.
-    assert_eq!(node.block_time(0), None);
-    let times: Vec<u64> = (1..=2).map(|h| node.block_time(h).unwrap()).collect();
+    assert_eq!(node.block_time(0).expect("reads"), None);
+    let times: Vec<u64> = (1..=2)
+        .map(|h| node.block_time(h).expect("reads").unwrap())
+        .collect();
     for time in &times {
         assert!((since..=unix_now()).contains(time));
     }
@@ -32,7 +34,7 @@ fn block_times_come_from_the_indexer_and_survive_a_restart() {
         core_block_hash(1)
     );
 
-    // The indexer is what remembers them, in its own directory.
+    // They are the indexer's times of the core blocks, written in the headers.
     let indexer = MockIndexer::open(&cfg.indexer_dir()).unwrap();
     assert_eq!(indexer.len(), 2);
     for (height, time) in (1..=2).zip(&times) {
@@ -45,18 +47,18 @@ fn block_times_come_from_the_indexer_and_survive_a_restart() {
 
     drop(node);
     let node = Node::open(&genesis, &cfg).unwrap();
-    assert_eq!(node.block_time(1), Some(times[0]));
-    assert_eq!(node.block_time(2), Some(times[1]));
+    assert_eq!(node.block_time(1).expect("reads"), Some(times[0]));
+    assert_eq!(node.block_time(2).expect("reads"), Some(times[1]));
 
-    // An indexer that lost its table costs the times, not the chain.
+    // An indexer that lost its table costs nothing: the headers keep them.
     drop(node);
     fs::remove_dir_all(cfg.indexer_dir()).unwrap();
     let mut node = Node::open(&genesis, &cfg).unwrap();
     assert_eq!(node.tip().height, 2);
-    assert_eq!(node.block_time(1), None);
-    assert_eq!(node.block_time(2), None);
+    assert_eq!(node.block_time(1).expect("reads"), Some(times[0]));
+    assert_eq!(node.block_time(2).expect("reads"), Some(times[1]));
     node.mint_block().unwrap();
-    assert!(node.block_time(3).unwrap() >= since);
+    assert!(node.block_time(3).expect("reads").unwrap() >= times[1]);
 }
 
 #[test]
@@ -104,7 +106,7 @@ fn a_transaction_carries_its_signing_time_and_admission_time() {
     let detail = node.transaction(flamed_rpc::TxId(txid.0), false).unwrap();
     assert_eq!(detail.summary.locktime, SIGNED_AT);
     assert_eq!(detail.received_at, Some(received_at));
-    assert_eq!(detail.block_time, node.block_time(1));
+    assert_eq!(detail.block_time, node.block_time(1).expect("reads"));
     assert!(detail.block_time.is_some());
 
     // A wallet's history reads the creating block's time beside each
@@ -112,7 +114,7 @@ fn a_transaction_carries_its_signing_time_and_admission_time() {
     let change = a.predicate_at(CHANGE, 0).unwrap().to_point().to_bytes();
     let hits = node.scan(&[change], 0).unwrap();
     assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].time, node.block_time(1));
+    assert_eq!(hits[0].time, node.block_time(1).expect("reads"));
     let allocation = genesis.contracts[0].predicate.0;
     assert_eq!(node.scan(&[allocation], 0).unwrap()[0].time, None);
 }
@@ -142,12 +144,12 @@ fn any_indexer_drops_in() {
     let mut node = Node::open_with(&genesis, &cfg, Box::new(FixedIndexer)).unwrap();
     node.mint_block().unwrap();
     node.mint_block().unwrap();
-    assert_eq!(node.block_time(1), Some(1_001));
-    assert_eq!(node.block_time(2), Some(1_002));
+    assert_eq!(node.block_time(1).expect("reads"), Some(1_001));
+    assert_eq!(node.block_time(2).expect("reads"), Some(1_002));
 
     drop(node);
     let node = Node::open_with(&genesis, &cfg, Box::new(FixedIndexer)).unwrap();
-    assert_eq!(node.block_time(2), Some(1_002));
+    assert_eq!(node.block_time(2).expect("reads"), Some(1_002));
 }
 
 #[test]
