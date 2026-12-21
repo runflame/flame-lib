@@ -17,7 +17,7 @@ remain outside the state machine:
 |-------------------|-------------------------------------------------------------------------------------------------------------|
 | `flamevm`         | Verify external scripts and execute actor messages under an explicit context.                               |
 | `flamechain`      | Apply deterministic Flame state transitions and make them reversible.                                       |
-| `btc-integration` | Observe and validate Bitcoin data, then supply authenticated core-block context and branch changes.         |
+| `flame-btc`       | Follow Bitcoin over P2P and validate it, then supply authenticated core-block context and branch changes.   |
 | consensus / node  | Choose the accepted branch, authenticate context, store blocks and undo, and call detach/attach operations. |
 
 The block header commits an opaque `core_block_hash`, while FlameVM receives the
