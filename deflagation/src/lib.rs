@@ -395,8 +395,11 @@ pub struct Node<R, H: Handshake, K> {
     state: State,
     /// The contacts it knows, in the order it learned them.
     known: Vec<Contact>,
-    /// The contacts that turned it away, oldest first, with the time.
+    /// The contacts that turned it away, never accepting its link or saying goodbye, oldest first, with the time: it
+    /// dials them again as soon as any node accepts it.
     turned_away: Vec<(Contact, Duration)>,
+    /// The peers it disconnected, with the time: for [`REGION_AGE`] it neither dials them nor keeps their links.
+    rejected: Vec<(LinkKey, Duration)>,
     region: Region,
     /// When it last asked its peers for their regions.
     asked_at: Option<Duration>,
@@ -521,6 +524,7 @@ impl<R: NodeRng, H: Handshake, K: Ranker> Node<R, H, K> {
             state: State::Open,
             known: Vec::new(),
             turned_away: Vec::new(),
+            rejected: Vec::new(),
             region: Region::default(),
             asked_at: None,
             trimmed_at: None,
@@ -546,6 +550,7 @@ impl<R: NodeRng, H: Handshake, K: Ranker> Node<R, H, K> {
         self.fall_back(now);
         self.forget_referrals();
         self.region.expire(now);
+        self.rejected.retain(|&(_, at)| now < at + REGION_AGE);
         if self.trimmed_at.is_none_or(|at| now >= at + TRIM_EVERY) {
             self.trim(now);
         }
@@ -607,6 +612,7 @@ impl<R: NodeRng, H: Handshake, K: Ranker> Node<R, H, K> {
             self.drop_due,
             self.dial_due,
             self.region.expires(),
+            self.rejected.iter().map(|&(_, at)| at + REGION_AGE).min(),
             self.liveness_due(),
             self.links
                 .values()
@@ -662,24 +668,28 @@ impl<R: NodeRng, H: Handshake, K: Ranker> Node<R, H, K> {
     }
 
     /// Remembers a contact, unless it is the node's own or known already, and dials if there is room. A contact that
-    /// turned the node away is tried again.
+    /// turned the node away, or that it disconnected, is tried again.
     pub fn add_address(&mut self, contact: Contact) {
         self.turned_away
             .retain(|(turned, _)| turned.key != contact.key);
+        self.rejected
+            .retain(|&(rejected, _)| rejected != contact.key);
         self.remember(contact);
         self.settle();
     }
 
     /// Dials a node now, as a link like any other, at its caller's word: the layer above knows things the network
     /// does not, such as that a validator went unheard (RV-3). Closed, it drops its lowest-ranked peer first, as for
-    /// its own dials (AD-4). It dials neither itself nor a node it has a link to; one that turned it away it tries
-    /// again.
+    /// its own dials (AD-4). It dials neither itself nor a node it has a link to; one that turned it away, or that it
+    /// disconnected, it tries again.
     pub fn call_now(&mut self, contact: Contact) {
         if contact.key == self.key() || contact.addresses.is_empty() || !self.free(&contact.key) {
             return;
         }
         self.turned_away
             .retain(|(turned, _)| turned.key != contact.key);
+        self.rejected
+            .retain(|&(rejected, _)| rejected != contact.key);
         if self.load() == State::Closed {
             self.drop_peer();
         }
@@ -809,7 +819,7 @@ impl<R: NodeRng, H: Handshake, K: Ranker> Node<R, H, K> {
             (true, REGION, Some((&REGION_REQUEST, []))) => self.asked(link),
             (true, REGION, Some((&REGION_ANSWER, records))) => self.records(link, records),
             (true, REGION, Some((&PUNCH, body))) => self.punched(link, body),
-            (true, REGION, Some((&GOODBYE, []))) => self.close(link),
+            (true, REGION, Some((&GOODBYE, []))) => self.told_goodbye(link),
             (true, channel, _) if channel != HANDSHAKE && channel != REGION => {
                 self.outputs.push_back(Output::Deliver {
                     link,
@@ -919,14 +929,72 @@ impl<R: NodeRng, H: Handshake, K: Ranker> Node<R, H, K> {
     }
 
     /// Closes a link at its caller's word, with a goodbye if it has shaken hands (NW-10): the layer above judged the
-    /// peer, as on a block that does not match the hash it was asked for (SY-3).
+    /// peer, as on a block that does not match the hash it was asked for (SY-3). Its ranking of the peer should keep
+    /// the node from dialing it again, but may not, so it stands by its word for [`REGION_AGE`]: it neither dials the
+    /// peer nor keeps a link the peer dials, unless its caller names the peer again.
     pub fn disconnect(&mut self, link: LinkId) {
-        match self.links.get(&link) {
-            Some(state) if state.stage >= Stage::Up => self.goodbye(link),
-            Some(_) => self.close(link),
-            None => return,
+        let Some(state) = self.links.get(&link) else {
+            return;
+        };
+        let peer = state.peer;
+        if state.stage >= Stage::Up {
+            self.goodbye(link);
+        } else {
+            self.close(link);
+        }
+        if let Some(key) = peer {
+            self.rejected.retain(|&(rejected, _)| rejected != key);
+            self.rejected.push((key, self.now.unwrap_or_default()));
         }
         self.settle();
+    }
+
+    /// Whether it disconnected a node less than [`REGION_AGE`] ago.
+    fn rejects(&self, key: &LinkKey) -> bool {
+        let now = self.now.unwrap_or_default();
+        self.rejected
+            .iter()
+            .any(|&(rejected, at)| rejected == *key && now < at + REGION_AGE)
+    }
+
+    /// Takes a goodbye on `link`: closes it, and holds off the peer as one that turned the node away.
+    fn told_goodbye(&mut self, link: LinkId) {
+        let Some(state) = self.links.get(&link) else {
+            return;
+        };
+        let peer = state.peer.map(|key| self.contact_of(key, state.contact));
+        self.close(link);
+        if let Some(contact) = peer
+            && self.free(&contact.key)
+        {
+            self.known.retain(|known| known.key != contact.key);
+            self.turn_away(contact);
+        }
+    }
+
+    /// A node with link key `key`, at `dialed` if the node dialed it there, or else where the node learned it accepts
+    /// links: among the contacts it knows, or in its region; at no address if it learned none.
+    fn contact_of(&self, key: LinkKey, dialed: Addresses) -> Contact {
+        let learned = || {
+            self.known
+                .iter()
+                .copied()
+                .chain(self.region.open())
+                .find(|contact| contact.key == key)
+                .map_or(Addresses::NONE, |contact| contact.addresses)
+        };
+        Contact {
+            addresses: if dialed.is_empty() { learned() } else { dialed },
+            key,
+        }
+    }
+
+    /// Notes that a contact turned the node away, now, as its latest.
+    fn turn_away(&mut self, contact: Contact) {
+        self.turned_away
+            .retain(|(turned, _)| turned.key != contact.key);
+        self.turned_away
+            .push((contact, self.now.unwrap_or_default()));
     }
 
     /// Sets what the node sends first on every new link, on channel 1, once the handshake is done: the status of
@@ -1015,6 +1083,10 @@ impl<R: NodeRng, H: Handshake, K: Ranker> Node<R, H, K> {
 
     /// The handshake on `link`, which `peer` opened, is done: the node keeps the link, or turns the peer away (NW-8).
     fn admit(&mut self, link: LinkId, peer: LinkKey) {
+        // A peer it disconnected it turns away, with no referral: it stands by its word.
+        if self.rejects(&peer) {
+            return self.goodbye(link);
+        }
         // Its links count the caller's, unless it is known, or a peer it has a link to: of the two it keeps one (NW-5).
         let known = self.ranker.weight(&peer) == Weight::Known || !self.free(&peer);
         if !known && self.counted() > self.config.max_links {
@@ -1504,7 +1576,11 @@ impl<R: NodeRng, H: Handshake, K: Ranker> Node<R, H, K> {
                 let Some(contact) = self.referrals[i].rest.pop_front() else {
                     break;
                 };
-                if contact.key != own && self.free(&contact.key) && !self.turned(&contact.key) {
+                if contact.key != own
+                    && self.free(&contact.key)
+                    && !self.turned(&contact.key)
+                    && !self.rejects(&contact.key)
+                {
                     self.referrals[i].dialing = Some(self.call(contact));
                 }
             }
@@ -1617,6 +1693,7 @@ impl<R: NodeRng, H: Handshake, K: Ranker> Node<R, H, K> {
             .filter(|contact| {
                 self.free(&contact.key)
                     && !self.turned(&contact.key)
+                    && !self.rejects(&contact.key)
                     && !self.referred(&contact.key)
             })
             .collect()
@@ -1637,7 +1714,9 @@ impl<R: NodeRng, H: Handshake, K: Ranker> Node<R, H, K> {
                 known.push(contact);
             }
         }
-        known.retain(|contact| self.free(&contact.key) && !self.referred(&contact.key));
+        known.retain(|contact| {
+            self.free(&contact.key) && !self.rejects(&contact.key) && !self.referred(&contact.key)
+        });
         known
     }
 
@@ -1777,14 +1856,10 @@ impl<R: NodeRng, H: Handshake, K: Ranker> Node<R, H, K> {
         }
         self.known.retain(|known| known.key != key);
         if removed.stage != Stage::Accepted {
-            self.turned_away.retain(|(turned, _)| turned.key != key);
-            self.turned_away.push((
-                Contact {
-                    addresses: removed.contact,
-                    key,
-                },
-                self.now.unwrap_or_default(),
-            ));
+            self.turn_away(Contact {
+                addresses: removed.contact,
+                key,
+            });
         }
     }
 }
@@ -3154,7 +3229,12 @@ mod tests {
 
     /// Nodes 0 and 1 linked, and the link of node 0, which node 1 dialed.
     fn pair() -> (Net, LinkId) {
-        let mut net = Net::new(&[8, 8]);
+        pair_among(&[8, 8])
+    }
+
+    /// Nodes of `max_links`, with 0 and 1 linked as in [`pair`].
+    fn pair_among(max_links: &[usize]) -> (Net, LinkId) {
+        let mut net = Net::new(max_links);
         net.nodes[1].add_address(contact(0));
         net.run();
         let (&(_, link), _) = net
@@ -3177,6 +3257,82 @@ mod tests {
         net.nodes[0].disconnect(link);
         net.run();
         assert_eq!(net.nodes[0].linked().count(), 0);
+    }
+
+    #[test]
+    fn a_node_does_not_dial_at_once_the_peer_that_dialed_it_and_it_disconnected() {
+        let (mut net, link) = pair();
+        net.nodes[0].disconnect(link);
+        net.run();
+        assert_eq!(net.dials_from(0), []);
+    }
+
+    #[test]
+    fn a_node_does_not_dial_again_at_once_the_peer_it_dialed_and_disconnected() {
+        let (mut net, link) = pair();
+        let dialed = other_end(&net, link);
+        net.nodes[1].disconnect(dialed);
+        net.run();
+        assert_eq!(net.dials_from(1), [0]);
+    }
+
+    #[test]
+    fn a_peer_told_goodbye_does_not_dial_back_at_once() {
+        let (mut net, link) = pair();
+        net.nodes[0].disconnect(link);
+        net.run();
+        assert_eq!(net.dials_from(1), [0]);
+    }
+
+    /// Nodes 0 and 1 linked, node 1 having dialed, then node 0 disconnected, and nodes 1 and 2 linked, node 1 having
+    /// dialed.
+    fn disconnected_then_linked_on() -> Net {
+        let (mut net, link) = pair_among(&[8, 8, 8]);
+        net.nodes[0].disconnect(link);
+        net.run();
+        net.nodes[1].add_address(contact(2));
+        net.run();
+        net
+    }
+
+    #[test]
+    fn a_peer_told_goodbye_tries_again_once_another_node_accepts_it_and_is_refused() {
+        let net = disconnected_then_linked_on();
+        assert_eq!(net.dials_from(1), [0, 2, 0]);
+        assert_eq!(net.peers(0), []);
+    }
+
+    #[test]
+    fn a_node_holds_off_a_peer_it_disconnected_after_another_accepts_it() {
+        let mut net = disconnected_then_linked_on();
+        net.nodes[0].add_address(contact(2));
+        net.run();
+        assert_eq!(net.dials_from(0), [2]);
+    }
+
+    #[test]
+    fn a_node_takes_a_peer_it_disconnected_back_after_the_region_age() {
+        let (mut net, link) = pair();
+        net.nodes[0].disconnect(link);
+        net.run();
+        net.tick(
+            REGION_AGE
+                .checked_sub(Duration::from_millis(1))
+                .expect("positive"),
+        );
+        assert_eq!(net.peers(0), []);
+        net.tick(REGION_AGE);
+        assert_eq!(net.peers(0), [1]);
+    }
+
+    #[test]
+    fn a_node_dials_a_peer_it_disconnected_again_at_its_callers_word() {
+        let (mut net, link) = pair();
+        net.nodes[0].disconnect(link);
+        net.run();
+        net.nodes[0].add_address(contact(1));
+        net.run();
+        assert_eq!(net.peers(0), [1]);
     }
 
     #[test]
