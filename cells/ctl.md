@@ -159,20 +159,20 @@ types for convenience methods, or convert wire records into private domain
 types when construction must enforce invariants. For example:
 
 ```ctl
-type Point = [U8; 32];
+type Point = [U8; 56];
 
 struct Key {
     point: Point,
 }
 ```
 
-The compiler generates `wire::Point(pub [u8; 32])`, its codecs, and a `wire::Key`
-containing that wire type. Any 32-byte value is valid for this layout.
+The compiler generates `wire::Point(pub [u8; 56])`, its codecs, and a `wire::Key`
+containing that wire type. Any 56-byte value is valid for this layout.
 The application supplies a separate `Point` whose private contents are a
-validated Ristretto point.
+validated decaf448 point.
 
-The following application implementation validates Ristretto encodings. Its
-application crate depends on `cells` and `curve25519-dalek`; Cells itself
+The following application implementation validates decaf448 encodings. Its
+application crate depends on `cells` and `decaf448`; Cells itself
 does not require the latter. Generate the wire module from
 [point.ctl](examples/point.ctl):
 
@@ -182,25 +182,25 @@ cargo run -p cells --bin ctlc -- cells/examples/point.ctl > wire.rs
 
 ```rust
 use cells::{CellBuilder, CellDecode, CellEncode, CellError, CellReader, CellSlice};
-use curve25519_dalek::ristretto::{CompressedRistretto, RistrettoPoint};
+use decaf448::{CompressedDecaf, DecafPoint};
 
 mod wire;
 
 #[derive(Clone, Debug)]
-pub struct Point(RistrettoPoint);
+pub struct Point(DecafPoint);
 
 impl TryFrom<wire::Point> for Point {
     type Error = CellError;
 
     fn try_from(x: wire::Point) -> Result<Self, CellError> {
-        let point = CompressedRistretto(x.0).decompress()
+        let point = CompressedDecaf(x.0).decompress()
             .ok_or(CellError::InvalidFormat)?;
         Ok(Self(point))
     }
 }
 
 impl Point {
-    pub fn as_ristretto(&self) -> &RistrettoPoint {
+    pub fn as_decaf(&self) -> &DecafPoint {
         &self.0
     }
 }
@@ -243,7 +243,7 @@ Private domain fields and checked constructors enforce that distinction.
 The compiler currently checks layout rules: integer widths, canonical `V128`,
 enum tags, dependent array lengths, Cell capacities, and exact consumption
 when reading a complete Cell. Specialized validation lives in handwritten
-domain conversions and codecs, as in the Ristretto example above. References
+domain conversions and codecs, as in the decaf448 example above. References
 keep body parsing and validation lazy until explicitly opened.
 
 ## Wire layout
