@@ -132,7 +132,7 @@ pub const BULK: u8 = 3;
 pub const MAX_MESSAGE: usize = 4 << 20;
 /// The largest block: what a block answer of one block (type, count, header and the length of its parent's bitmap)
 /// leaves of a message.
-pub const MAX_BLOCK: u32 = 4_194_304 - 82;
+pub const MAX_BLOCK: u32 = 4_194_304 - 83;
 /// The most headers a headers answer holds (SY-2).
 pub const MAX_HEADERS: u16 = 2000;
 /// The bytes of a BLS signature, alone or aggregate, which the stand-in leaves out of the messages that carry one.
@@ -5358,8 +5358,14 @@ mod tests {
         );
         assert_eq!(
             aware.mint(1000).expect("mints")[0],
-            Out::Own(Message::Proposal(last(2, 0, 0), ())),
-            "a millisecond after genesis, the last closing block, though its clock reads 0"
+            Out::Own(Message::Proposal(
+                Header {
+                    last: true,
+                    ..header(2, 0, 0)
+                },
+                ()
+            )),
+            "the last closing block, at its clock's 0: no closing block below bears a time"
         );
     }
 
@@ -5717,7 +5723,13 @@ mod tests {
         assert!(nodes[3].mint(1000).is_err(), "epoch 1 is not over");
         assert_eq!(
             nodes[2].mint(1000).expect("leads round 3 of epoch 1")[0],
-            Out::Own(Message::Proposal(last(3, 2, 0), ()))
+            Out::Own(Message::Proposal(
+                Header {
+                    last: true,
+                    ..header(3, 2, 0)
+                },
+                ()
+            ))
         );
         settle(&mut nodes, last(3, 2, 0));
         assert!(nodes[..3].iter_mut().all(|chain| chain.mint(1000).is_err()));
