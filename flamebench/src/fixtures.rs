@@ -16,8 +16,8 @@
 //! openings and keys, and the outputs. A send rebuilds from it as often as
 //! a benchmark likes, without touching the funding.
 
-use curve25519_dalek::ristretto::CompressedRistretto;
-use curve25519_dalek::scalar::Scalar as DalekScalar;
+use decaf448::decaf::CompressedDecaf;
+use decaf448::scalar::Scalar as DalekScalar;
 use flamechain::utreexo::Proof;
 use flamechain::{BlockTx, ChainParams, SPARKS_PER_FLAME};
 use flamekd::{util, Network, ReceivingAddress};
@@ -337,7 +337,7 @@ pub struct Shape {
     pub metrics: TxMetrics,
     /// What the signature signs, captured before signing.
     pub txid: TxID,
-    pub items: Vec<(CompressedRistretto, ContractID)>,
+    pub items: Vec<(CompressedDecaf, ContractID)>,
     /// What the shape was built from, to build it again. Each output's
     /// owner is its key path's: the builder sorts outputs, so an output is
     /// matched to its owner by predicate, never by position.

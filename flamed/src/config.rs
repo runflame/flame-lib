@@ -249,7 +249,7 @@ pub struct GenesisContract {
     /// The contract id, which is the hash of the bytes below.
     pub id: ContractId,
     /// The anchor, derived from the index.
-    #[serde(with = "flamed_rpc::codec::hex32")]
+    #[serde(with = "flamed_rpc::codec::hex")]
     pub anchor: [u8; 32],
     /// The predicate that locks it, resolved from whichever form named it.
     pub predicate: PredicatePoint,

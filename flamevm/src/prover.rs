@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 use bulletproofs::r1cs::{self, ConstraintSystem, R1CSProof};
 use bulletproofs::{BulletproofGens, PedersenGens};
-use curve25519_dalek::ristretto::CompressedRistretto;
+use decaf448::decaf::CompressedDecaf;
 use merlin::Transcript;
 
 /// Shared singleton bulletproof generators (1024 generators ×
@@ -114,7 +114,7 @@ impl<'g> Delegate for Prover<'g> {
     fn commit_variable(
         &mut self,
         commitment: &Commitment,
-    ) -> Result<(CompressedRistretto, r1cs::Variable), VMError> {
+    ) -> Result<(CompressedDecaf, r1cs::Variable), VMError> {
         // Prover-side: extract the witness (value + blinding) from the
         // open commitment and call `cs.commit(value, blinding)`. The
         // resulting point matches `commitment.to_point()` by Pedersen
@@ -128,7 +128,7 @@ impl<'g> Delegate for Prover<'g> {
         // binds the whole CS, so the verifier rejects rather than accepts;
         // see vm.rs `scalar_to_signed_integer`). Not a soundness hole.
         let (value, blinding) = commitment.witness().ok_or(VMError::WitnessMissing)?;
-        let scalar: curve25519_dalek::scalar::Scalar = value.into();
+        let scalar: decaf448::scalar::Scalar = value.into();
         Ok(self.cs.commit(scalar, blinding))
     }
 }

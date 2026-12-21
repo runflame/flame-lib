@@ -122,11 +122,11 @@ fn typed_encodings_round_trip_and_reject_other_capabilities() {
             assert_eq!(<$type>::from_bytes(&$value.to_bytes()).unwrap(), $value);
         }};
     }
-    round_trip!(spend, SpendKey, 166);
-    round_trip!(view, ViewKey, 165);
-    round_trip!(recv, RecvKey, 165);
-    round_trip!(address, ReceivingAddress, 120);
-    round_trip!(tracking, TrackingAddress, 60);
+    round_trip!(spend, SpendKey, 281);
+    round_trip!(view, ViewKey, 280);
+    round_trip!(recv, RecvKey, 280);
+    round_trip!(address, ReceivingAddress, 196);
+    round_trip!(tracking, TrackingAddress, 98);
     assert_eq!(
         recv.to_string().parse::<SpendKey>(),
         Err(Error::InvalidEncoding)
@@ -178,11 +178,11 @@ fn testnet_encodings_bind_and_check_the_network() {
             assert!(<$type>::from_bech32(&replaced_prefix, Network::Testnet).is_err());
         }};
     }
-    round_trip!(spend, SpendKey, "testspend", 170);
-    round_trip!(view, ViewKey, "testview", 169);
-    round_trip!(recv, RecvKey, "testrecv", 169);
-    round_trip!(address, ReceivingAddress, "t", 120);
-    round_trip!(tracking, TrackingAddress, "t", 60);
+    round_trip!(spend, SpendKey, "testspend", 285);
+    round_trip!(view, ViewKey, "testview", 284);
+    round_trip!(recv, RecvKey, "testrecv", 284);
+    round_trip!(address, ReceivingAddress, "t", 196);
+    round_trip!(tracking, TrackingAddress, "t", 98);
     assert_eq!(
         SpendKey::from_bech32(&view.to_bech32(Network::Testnet), Network::Testnet),
         Err(Error::InvalidEncoding)
@@ -193,19 +193,19 @@ fn testnet_encodings_bind_and_check_the_network() {
 fn receiving_address_starts_with_the_complete_tracking_address() {
     let address = root().to_recv().to_address();
     for (network, tracking_hrp, encryption_hrp, length) in [
-        (Network::Mainnet, "f", "e", 60),
-        (Network::Testnet, "t", "i", 60),
+        (Network::Mainnet, "f", "e", 98),
+        (Network::Testnet, "t", "i", 98),
     ] {
         let text = address.to_bech32(network);
         let tracking = address.to_tracking_address().to_bech32(network);
         assert_eq!(text.len(), length * 2);
         assert_eq!(&text[..length], tracking);
         assert_eq!(
-            encoding::decode::<32>(tracking_hrp, &text[..length]).unwrap(),
+            encoding::decode::<56>(tracking_hrp, &text[..length]).unwrap(),
             address.spending.compress().to_bytes()
         );
         assert_eq!(
-            encoding::decode::<32>(encryption_hrp, &text[length..]).unwrap(),
+            encoding::decode::<56>(encryption_hrp, &text[length..]).unwrap(),
             address.viewing.compress().to_bytes()
         );
         assert_eq!(ReceivingAddress::from_bech32(&text, network), Ok(address));
@@ -279,7 +279,7 @@ fn receiving_address_rejects_mismatched_components_and_old_formats() {
     }
     assert!(e.parse::<TrackingAddress>().is_err());
     for (hrp, data) in [("f", spending), ("e", viewing)] {
-        for length in [0, 31, 33, 64] {
+        for length in [0, 55, 57, 112] {
             let wrong = bech32::encode::<Bech32m>(
                 Hrp::parse(hrp).unwrap(),
                 &data.into_iter().cycle().take(length).collect::<Vec<_>>(),
@@ -304,17 +304,17 @@ fn receiving_address_rejects_malformed_unicode_padding_and_points() {
     let e = encoding::encode("e", address.viewing.compress().as_bytes());
     for malformed in [
         String::new(),
-        "q".repeat(119),
-        "q".repeat(121),
-        "q".repeat(171),
-        format!("{}é{}", "q".repeat(59), "q".repeat(59)),
-        format!("{}\0{e}", &f[..59]),
+        "q".repeat(195),
+        "q".repeat(197),
+        "q".repeat(286),
+        format!("{}é{}", "q".repeat(97), "q".repeat(97)),
+        format!("{}\0{e}", &f[..97]),
     ] {
         assert!(malformed.parse::<ReceivingAddress>().is_err());
     }
     for (hrp, first) in [("f", true), ("e", false)] {
-        let mut symbols = [Fe32::Q; 52];
-        symbols[51] = Fe32::P;
+        let mut symbols = [Fe32::Q; 90];
+        symbols[89] = Fe32::P; // Nonzero padding after 56 bytes.
         let bad_padding: String = symbols
             .into_iter()
             .with_checksum::<Bech32m>(&Hrp::parse(hrp).unwrap())
@@ -329,7 +329,7 @@ fn receiving_address_rejects_malformed_unicode_padding_and_points() {
             text.parse::<ReceivingAddress>(),
             Err(Error::InvalidEncoding)
         );
-        for (bytes, error) in [([0; 32], Error::ZeroKey), ([0xff; 32], Error::InvalidPoint)] {
+        for (bytes, error) in [([0; 56], Error::ZeroKey), ([0xff; 56], Error::InvalidPoint)] {
             let component = encoding::encode(hrp, &bytes);
             let text = if first {
                 format!("{component}{e}")
@@ -344,48 +344,51 @@ fn receiving_address_rejects_malformed_unicode_padding_and_points() {
 #[test]
 fn rejects_noncanonical_scalars_invalid_points_and_zero_keys() {
     let parent = root();
-    for offset in [0, 32, 64] {
+    for offset in [0, 56, 112] {
         let mut bytes = parent.to_bytes();
-        bytes[offset..offset + 32].fill(0xff);
+        bytes[offset..offset + 56].fill(0xff);
         assert_eq!(SpendKey::from_bytes(&bytes), Err(Error::InvalidScalar));
         assert_eq!(
             encoding::encode("spend", &bytes).parse::<SpendKey>(),
             Err(Error::InvalidScalar)
         );
     }
-    for offset in [0, 32] {
+    for offset in [0, 56] {
         let mut bytes = parent.to_bytes();
-        bytes[offset..offset + 32].fill(0);
+        bytes[offset..offset + 56].fill(0);
         assert_eq!(SpendKey::from_bytes(&bytes), Err(Error::ZeroKey));
         let mut bytes = parent.to_recv().to_bytes();
-        bytes[offset..offset + 32].fill(0);
+        bytes[offset..offset + 56].fill(0);
         assert_eq!(RecvKey::from_bytes(&bytes), Err(Error::ZeroKey));
-        bytes[offset..offset + 32].fill(0xff);
+        bytes[offset..offset + 56].fill(0xff);
         assert_eq!(RecvKey::from_bytes(&bytes), Err(Error::InvalidPoint));
     }
     let mut bytes = parent.to_view().to_bytes();
-    bytes[32..64].fill(0);
+    bytes[56..112].fill(0);
     assert_eq!(ViewKey::from_bytes(&bytes), Err(Error::ZeroKey));
-    for bytes in [[0; 96], [0xff; 96]] {
+    for bytes in [[0; 168], [0xff; 168]] {
         assert!(ViewKey::from_bytes(&bytes).is_err());
-        assert!(ReceivingAddress::from_bytes(&bytes[..64]).is_err());
-        assert!(TrackingAddress::from_bytes(&bytes[..32]).is_err());
+        assert!(ReceivingAddress::from_bytes(&bytes[..112]).is_err());
+        assert!(TrackingAddress::from_bytes(&bytes[..56]).is_err());
     }
     let mut bytes = parent.to_bytes();
-    bytes[64..].fill(0); // The derivation scalar may be zero.
+    bytes[112..].fill(0); // The derivation scalar may be zero.
     assert!(SpendKey::from_bytes(&bytes).is_ok());
     assert_eq!(
-        SpendKey::from_bytes(&bytes[..95]),
+        SpendKey::from_bytes(&bytes[..167]),
         Err(Error::InvalidLength)
     );
     assert_eq!(ViewKey::from_bytes(&[]), Err(Error::InvalidLength));
-    assert_eq!(RecvKey::from_bytes(&bytes[..64]), Err(Error::InvalidLength));
+    assert_eq!(
+        RecvKey::from_bytes(&bytes[..112]),
+        Err(Error::InvalidLength)
+    );
     assert_eq!(
         ReceivingAddress::from_bytes(&bytes),
         Err(Error::InvalidLength)
     );
     assert_eq!(
-        TrackingAddress::from_bytes(&bytes[..31]),
+        TrackingAddress::from_bytes(&bytes[..55]),
         Err(Error::InvalidLength)
     );
 }
@@ -405,27 +408,27 @@ fn reference_vectors() {
     for (path, spend_hex, recv_hex, address) in [
         (
             &[][..],
-            "4d7864baf60fae7dfc13f6ae21ca3d952effb8150d31f676aabb8385dab5ff077436bce57cafb4e2ac373fb1313d7a3d8ba3cc9dd7d37e4ddf4ed80c73ff6f0756174cc1d26976a5d1a307b2fb4197379a2f8ba40112452f9f7bc92b2d01f104",
-            "58a8ba7ce9e780c32ba28ecdc159508e8afccb74596c6f29f94eff0552ba4336667506790c9021acfc302d3e6f1d0f65854a061cf87b44b51d3c885dde27da4256174cc1d26976a5d1a307b2fb4197379a2f8ba40112452f9f7bc92b2d01f104",
-            "f1tz5t5l8fu7qvx2az3mxuzk2s3690ejm5t9kx720efmls2546gvmqxyvkxme1ve6sv7gvjqs6elps95lx78g0vkz55psulpa5fdga8jy9mh38mfpqww34vv",
+            "362e1e12952ddecf7521a4de349cdf8e7bd217a0513693ab85a0d554be3df0e8012f041905d95f36d7dd1a7faba1e6144bb7e515f33ecb1e11f813c5160215184e9a3039a6f253136c6565ba171679fdb4ef2226564d03520d93aad9cc8a8315ed6e3f80642e0bc7520bebc54bf8f703bac5dda3d8949d6b7a3c34c51f24179b8080fbfab80e1021a33b8879754c03be4133f27bb55da4cdb8afecc5d55852dae65e6ae2a6a22b2b",
+            "680ddee59716eee3eaf6de50dae1b01e8ac49a22fb23eca47322d96e6110bc1796cdaf7458960c5549597591d97dcc488eff1c4c6ab01bfd72b31babb8f985daa19822d91f8eac040cf7d090c7c7c4682893ae0d6e5eb74f78572e3d9f21fe6a6581034ee24ee483b0f791ae733b5767bac5dda3d8949d6b7a3c34c51f24179b8080fbfab80e1021a33b8879754c03be4133f27bb55da4cdb8afecc5d55852dae65e6ae2a6a22b2b",
+            "f1dqxaaevhzmhw86hkmegd4cdsr69vfx3zlv37efrnytvkucgshstednd0w3vfvrz4f9vhtywe0hxy3rhlr3xx4vqml55zzwr7e1w2e3h2aclxza4gvcytv3lr4vqsx005ysclrug6pgjwhq6mj7ka8hs4ew8k0jrln2vkqsxnhzfmjg8v8hjxh8xw6hvumvkcnr",
         ),
         (
             &[0][..],
-            "ea4b455c0ca4612a80764577662c106e2ddda504bfe8dbbb8046bb9207eb2402e5a06f069a42ec117326f2f35b72e70cd7502bbff1076f7c707bf93b75edd60089cc4fc8023b48936cd3af9259d4732ac42d373064040470ff0b8155003a5b0c",
-            "6c9d43624413b329de20094274dbeebbf43535f7ff307242c7fdd5248a0886468640e89f0cb97677ac949a3cd53710c4fd82c5bcfb16d4f45bcbc010a4884a3189cc4fc8023b48936cd3af9259d4732ac42d373064040470ff0b8155003a5b0c",
-            "f1djw5xcjyzwejnh3qp9p8fklwh06r2d0hluc8ysk8lh2jfzsgserq0u0m93e1seqw38cvh9m80ty5ng7d2dcscn7c93dulvtdfazme0qppfygfgcsy33sak",
+            "d77b7e36b10e17e14c017ea6263152039a206ccd541911cd755061e294f332c13789d67191f6cb3e067e0866b4b264af385793a59ed21f1d4e5a42010a07d247ec68d98aa01afad88f8c85f28e98e4c63c12c81506e858f77bab315f979ba88b481e48c31a7c1d7b1ab153a36d8d4e1db36d231c45aef93437e83036976879d2843b5da32a5ad60319159a5ab0aeed156a51159078e67719d5f3fcfa1ba3e45956142cfe70137139",
+            "3a021d295b0b1f1e752071e9df928576f854721cea588147d78b65fd0b3a14152ee534cc6fc475c9a0fa766ff8aec9061ae054f36c56dedcd8c618a75bf39f791be051369b26e66e3d8da17e63c9a274aec44b4826fd98626cefcd426ae3b3c754654d09997880c4c26a93a8ad8d7877b36d231c45aef93437e83036976879d2843b5da32a5ad60319159a5ab0aeed156a51159078e67719d5f3fcfa1ba3e45956142cfe70137139",
+            "f18gpp622mpv03uafqw85aly59wmu9gusuafvgz37h3djl6ze6zs2jaef5e3hugawf5ra8vmlc4mysvxhq2nekc4k7mswgx773e1mrrp3f6m7w0hjxlq2ymfkfhxdc7cmgt7v0y6ya9wc395sfhanp3xem7dgf4w8v7823j56zve0zqvfsn2jw52mrtcwur8mv5t",
         ),
         (
             &[HARDENED][..],
-            "d0ce5cf6dbcf65e686f93acd06ea7b3a2c3ba85c4801edfe909b9aaea0f1950db1f4e8583a3444c70f2331b85562851e50ff564ea3d962ebb717b64bb54082086b1b87cbad0acf6a556ef6e8a93e9f5d04e875ba3daadaf3f6373b9295e02502",
-            "8afd6a2bb1c7bacf2b3e50255a829fcb1838d78d4d727b84fa3d16828fab702e3496bb96aaab48254a706f7e8af47860c4ad49f73fbeb602d92b22bffd9cc4726b1b87cbad0acf6a556ef6e8a93e9f5d04e875ba3daadaf3f6373b9295e02502",
-            "f13t7k52a3c7av72e72qj44q5levvr34udf4e8hp8685tg9ratwqhqr54uq0e1xjtth9424dyz2jnsdalg4arcvrz26j0h87ltvqke9v3tllvuc3eqlccd8t",
+            "0822676f915e5b34092b4367f8d3530f699e69d283d3099426f19674a77452ec75232d190bbe7eaa6f1f34cba8ffcd3dfd7773295fdd5f3257b758c25b122cbf75423f0968886652512e7afdca469d5411868f696a4a6da61f75bf6702bfd7eee208ecc63bb3b8a12b46353b8992b30a377dd1297cdfe349e8feaa3dbffb3edee5a96576853e2ec0fb2e70e90e9847f9d1ad98e789ae7ab8998f61c9b92cd683d0e77bd4882bde32",
+            "929f09c0d0de2f4c9aa85ee1c38259bfec29e94ac0ca99962f3d86240dbeaa40827e0cd1140f310799b128549941360a677fd0934634b57ed875c1b4a745310b2cba6346e12e72358b06a7e5e69d24bca820e70c4bdabade963b0f30bd280b85762f6f96715180fa9bdee1f3ecaebde9377dd1297cdfe349e8feaa3dbffb3edee5a96576853e2ec0fb2e70e90e9847f9d1ad98e789ae7ab8998f61c9b92cd683d0e77bd4882bde32",
+            "f1j20snsxsmch5ex4gtmsu8qjehlkzn622cr9fn9308krzgrd74fqgylsv6y2q7vg8nxcjs4yegymq5eml6zf5vd940ca3kk3ke1mp6urd98g5cskt96vdrwztnjxk9sdfl9u6wjf09gyrnscj76ht0fvwc0xz7jszu9wchkl9n32xq04x77u8e7et4aay3ffwv7",
         ),
         (
             &[HARDENED, 0x0102_0304][..],
-            "17df83b0eb14baecdbeec3a28aae14f160c8e5f325811bb268182e63293a000433e008085c544e574b46edc30444b616f9e4935324e1bb2aa4146a84fdf3f70f2937614f4eab320d2c9af3c24c87c32fb1c508c85189df879a030259469eda09",
-            "8a519096ebca5e78f98204887dd2a914e320d37d628ed9f4b49b21a469c0ef14b2aac2520ba5a2d4ee78796b9f8b0c563df10c96af7b26979268d5a38560ab062937614f4eab320d2c9af3c24c87c32fb1c508c85189df879a030259469eda09",
-            "f13fgep9htef0837vzqjy8m54fzn3jp5mav28dna95nvs6g6wqau2q8p9qgye1k24vy5st5k3dfmnc094elzcv2c7lzryk4aajd9ujdr268ptq4vrqy3jfmj",
+            "116cf0c135a095f6457bc7f468e5c288e75c7615ea2066472d61cf1517c8222550d45d12cbf564c4dee15af5b81160a38c705002a849120ea14e016af637e34b7709e3c99e872d4c4b49894e14c666d09488eed0ded8e0e61af63aa47f24f7df4fe48769b5bbe5ea12a7422dfe148e221349a3337bad8e1261530b5405f9fa283de25724ea82d5b94cc859c33d9d94062bc7717778cda3885f626eb495cfebdbc6e7a4f4ab6fda01",
+            "2222c815f7aeba567eb82d97b10a87efc975c58d05cea618da959a124ac57c7493cb59e24fcd54e61183db1ca7778cb995d48704edd36dd966e05f79e5e51cf0479d65aa8e07b03c775dfbaa0f98dfae877c8c2f80320e1d16ae875f4fab22f6e177288fcc61ada8ccbfa08a983c7cab1349a3337bad8e1261530b5405f9fa283de25724ea82d5b94cc859c33d9d94062bc7717778cda3885f626eb495cfebdbc6e7a4f4ab6fda01",
+            "f1yg3vs90h46a9vl4c9ktmzz58alyht3vdqh82vxx6jkdpyjk9036f8j6euf8u648xzxpak898w7xtn9w5suzwm5mdmysk337ce1vms97709u5w0q3uavk4gupas83m4m7a2p7vdlt580jxzlqpjpcw3dt58ta86kghku9mj3r7vvxk63n9l5z9fs0ru4vh7lkxs",
         ),
     ] {
         let mut key = root.clone();
@@ -434,27 +437,27 @@ fn reference_vectors() {
         }
         assert_eq!(hex::encode(key.to_bytes()), spend_hex);
         assert_eq!(hex::encode(key.to_recv().to_bytes()), recv_hex);
-        let view_hex = format!("{}{}", &recv_hex[..64], &spend_hex[64..]);
+        let view_hex = format!("{}{}", &recv_hex[..112], &spend_hex[112..]);
         assert_eq!(hex::encode(key.to_view().to_bytes()), view_hex);
         let address_bytes = key.to_recv().to_address();
-        assert_eq!(hex::encode(address_bytes.to_bytes()), &recv_hex[..128]);
+        assert_eq!(hex::encode(address_bytes.to_bytes()), &recv_hex[..224]);
         assert_eq!(
             hex::encode(address_bytes.to_tracking_address().to_bytes()),
-            &recv_hex[..64]
+            &recv_hex[..112]
         );
         assert_eq!(key.to_recv().to_address().to_string(), address);
     }
     assert_eq!(root.to_string(),
-        "spend1f4uxfwhkp7h8mlqn76hzrj3aj5h0lwq4p5clva42hwpctk44lurhgd4uu472ld8z4smnlvf384armzarejwa05m7fh05akqvw0lk7p6kzaxvr5nfw6jargc8kta5r9ehnghchfqpzfzjl8mmey4j6q03qs4yv900");
+        "spend1xchpuy549h0v7afp5n0rf8xl3eaay9aq2ymf82u95r24f03a7r5qztcyryzajhek6lw35lat58npgjahu52lx0ktrcglsy79zcpp2xzwngcrnfhj2vfkcet9hgt3v70aknhjyfjkf5p4yrvn4tvuez5rzhkku0uqvshqh36jp04u2jlc7upm43wa50vff8tt0g7rf3glystehqyql0atsrssyx3nhzrew4xq80jpx0e8hd2a5nxm3tlvch24s5k6ue0x4c4x5g4jk79xe3a");
     assert_eq!(root.to_view().to_string(),
-        "view1tz5t5l8fu7qvx2az3mxuzk2s3690ejm5t9kx720efmls2546gvm8gd4uu472ld8z4smnlvf384armzarejwa05m7fh05akqvw0lk7p6kzaxvr5nfw6jargc8kta5r9ehnghchfqpzfzjl8mmey4j6q03qszcekyq");
+        "view1dqxaaevhzmhw86hkmegd4cdsr69vfx3zlv37efrnytvkucgshstednd0w3vfvrz4f9vhtywe0hxy3rhlr3xx4vqml5glsy79zcpp2xzwngcrnfhj2vfkcet9hgt3v70aknhjyfjkf5p4yrvn4tvuez5rzhkku0uqvshqh36jp04u2jlc7upm43wa50vff8tt0g7rf3glystehqyql0atsrssyx3nhzrew4xq80jpx0e8hd2a5nxm3tlvch24s5k6ue0x4c4x5g4jk6uqqh6");
     assert_eq!(root.to_recv().to_string(),
-        "recv1tz5t5l8fu7qvx2az3mxuzk2s3690ejm5t9kx720efmls2546gvmxvagx0yxfqgdvlscz60n0r58ktp22qcw0s76yk5wnezzamcna5sjkzaxvr5nfw6jargc8kta5r9ehnghchfqpzfzjl8mmey4j6q03qse6tpf4");
+        "recv1dqxaaevhzmhw86hkmegd4cdsr69vfx3zlv37efrnytvkucgshstednd0w3vfvrz4f9vhtywe0hxy3rhlr3xx4vqml4etxxathructk4pnq3dj8uw4szqea7sjrru03rg9zf6urtwt6m577zh9c7e7g07dfjczq6wuf8wfqas77g6uuem2anm43wa50vff8tt0g7rf3glystehqyql0atsrssyx3nhzrew4xq80jpx0e8hd2a5nxm3tlvch24s5k6ue0x4c4x5g4jkal4jw9");
     assert_eq!(
         root.to_recv()
             .to_address()
             .to_tracking_address()
             .to_string(),
-        "f1tz5t5l8fu7qvx2az3mxuzk2s3690ejm5t9kx720efmls2546gvmqxyvkxm"
+        "f1dqxaaevhzmhw86hkmegd4cdsr69vfx3zlv37efrnytvkucgshstednd0w3vfvrz4f9vhtywe0hxy3rhlr3xx4vqml55zzwr7"
     );
 }

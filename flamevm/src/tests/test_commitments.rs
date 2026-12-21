@@ -74,7 +74,7 @@ fn removed_scalar_opcode_is_rejected() {
 #[test]
 fn commit_ignores_unrelated_private_point_annotations() {
     let limits = crate::Limits { gas: 1_000_000 };
-    let point = CompressedRistretto([0; 32]);
+    let point = CompressedDecaf([0; 56]);
     let mut results = Vec::new();
     for point in [
         Point::from_compressed(point),
@@ -106,7 +106,7 @@ fn prove_then_verify_with_commit_expr_eq() {
     let witness_int = Scalar::from(42u64);
     // Use a blinding factor that we'll need to encode into the
     // ScriptBuilder as a witness-bearing Point.
-    let blinding = curve25519_dalek::scalar::Scalar::from(7u64);
+    let blinding = decaf448::scalar::Scalar::from(7u64);
     let c = Commitment::blinded_with_factor(witness_int, blinding);
     let program = ScriptBuilder::new()
         // Only the public point is encoded; the prover retains its opening.
@@ -152,10 +152,8 @@ fn op_decrypt_succeeds_on_matching_witness() {
     let f = Scalar::from(7u64);
     let q_blind = Scalar::from(11u64);
     let f_blind = Scalar::from(13u64);
-    let qty_commit =
-        Commitment::blinded_with_factor(q, curve25519_dalek::scalar::Scalar::from(11u64));
-    let flv_commit =
-        Commitment::blinded_with_factor(f, curve25519_dalek::scalar::Scalar::from(13u64));
+    let qty_commit = Commitment::blinded_with_factor(q, decaf448::scalar::Scalar::from(11u64));
+    let flv_commit = Commitment::blinded_with_factor(f, decaf448::scalar::Scalar::from(13u64));
     let token = Token::new(qty_commit, flv_commit);
 
     let mut vm = vm_external_with_script(ScriptBuilder::new().decrypt().to_bytecode());
@@ -195,10 +193,8 @@ fn op_decrypt_rejects_wrong_witness() {
     // `BatchSignatureVerificationFailed` by `Verifier::verify`.
     let q = Scalar::from(100u64);
     let f = Scalar::from(7u64);
-    let qty_commit =
-        Commitment::blinded_with_factor(q, curve25519_dalek::scalar::Scalar::from(11u64));
-    let flv_commit =
-        Commitment::blinded_with_factor(f, curve25519_dalek::scalar::Scalar::from(13u64));
+    let qty_commit = Commitment::blinded_with_factor(q, decaf448::scalar::Scalar::from(11u64));
+    let flv_commit = Commitment::blinded_with_factor(f, decaf448::scalar::Scalar::from(13u64));
     let token = Token::new(qty_commit, flv_commit);
     let mut vm = vm_external_with_script(vec![0x9a]);
     vm.push_value(Value::Token(token));

@@ -20,7 +20,7 @@ mod unspent;
 
 use std::path::Path;
 
-use curve25519_dalek::scalar::Scalar as DalekScalar;
+use decaf448::scalar::Scalar as DalekScalar;
 use flamechain::utreexo::Proof;
 use flamechain::{BlockTx, SPARKS_PER_FLAME};
 use flamekd::{util, Network};

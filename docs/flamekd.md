@@ -11,8 +11,9 @@ are defined in [Addresses](address.md), using [Bech32f](bech32f.md).
 ## Group and representations
 
 All group operations use
-[ristretto255](https://www.rfc-editor.org/rfc/rfc9496.html#section-4).
-`q` denotes the Ristretto255 group order.
+[decaf448](https://www.rfc-editor.org/rfc/rfc9496.html#section-5).
+`q` denotes the decaf448 group order, a 446-bit prime; scalars and points
+encode as 56 bytes.
 
 Lowercase letters denote scalars modulo `q`; uppercase letters denote points.
 Point addition is the group operation, and `x*G` denotes scalar multiplication
@@ -20,12 +21,12 @@ by the standard generator.
 The canonical compressed encoding of `G` is:
 
 ```
-e2f2ae0a6abc4e71a884a961c500515f58e30b6aa582dd8db6a65945e08d2d76
+6666666666666666666666666666666666666666666666666666666633333333333333333333333333333333333333333333333333333333
 ```
 
-`enc(x)` and `enc(P)` use the canonical Ristretto scalar and point byte encodings.
+`enc(x)` and `enc(P)` use the canonical decaf448 scalar and point byte encodings.
 Key import MUST reject noncanonical scalars rather than reducing them modulo
-`q`, and MUST Ristretto-decode points and reject invalid encodings.
+`q`, and MUST decaf448-decode points and reject invalid encodings.
 
 Spending and viewing scalars `s` and `v` MUST be nonzero. Their public points
 `S = s*G` and `V = v*G` MUST be nonidentity. Derivation material `t` is a scalar;
@@ -112,9 +113,9 @@ messages use `enc`; indices use `LE32`, an unsigned four-byte little-endian
 encoding. No extra length, type, or tuple encoding is added to these messages;
 Merlin supplies its own framing.
 
-`P.challenge_scalar(label)` requests exactly 64 challenge bytes from Merlin,
-interprets them as one unsigned 512-bit little-endian integer, and reduces that
-integer modulo `q`. It is not a 32-byte challenge or rejection sampling.
+`P.challenge_scalar(label)` requests exactly 112 challenge bytes from Merlin,
+interprets them as one unsigned 896-bit little-endian integer, and reduces that
+integer modulo `q`. It is not a 56-byte challenge or rejection sampling.
 
 `P.challenge_bytes(label, n)` requests exactly `n` bytes from Merlin. The
 requested length is bound into the challenge; taking a prefix of a longer
@@ -287,7 +288,7 @@ expose their ancestors through these normal-child disclosure relationships.
 
 These vectors use a binary seed of 64 zero bytes. This is public test material,
 not a seed to use for funds. Every value below is raw hexadecimal, split at
-32-byte boundaries; concatenate the lines without whitespace. Paths are
+56-byte boundaries; concatenate the lines without whitespace. Paths are
 descriptive only: `m/0'` uses index `0x80000000`, and `m/0'/16909060` then uses
 normal index `0x01020304` (encoded `04 03 02 01`). Corresponding human-readable
 vectors are in [Addresses](address.md#test-vectors).
@@ -297,38 +298,38 @@ vectors are in [Addresses](address.md#test-vectors).
 Spend Key (`enc(s) ++ enc(v) ++ enc(t)`):
 
 ```
-4d7864baf60fae7dfc13f6ae21ca3d952effb8150d31f676aabb8385dab5ff07
-7436bce57cafb4e2ac373fb1313d7a3d8ba3cc9dd7d37e4ddf4ed80c73ff6f07
-56174cc1d26976a5d1a307b2fb4197379a2f8ba40112452f9f7bc92b2d01f104
+362e1e12952ddecf7521a4de349cdf8e7bd217a0513693ab85a0d554be3df0e8012f041905d95f36d7dd1a7faba1e6144bb7e515f33ecb1e
+11f813c5160215184e9a3039a6f253136c6565ba171679fdb4ef2226564d03520d93aad9cc8a8315ed6e3f80642e0bc7520bebc54bf8f703
+bac5dda3d8949d6b7a3c34c51f24179b8080fbfab80e1021a33b8879754c03be4133f27bb55da4cdb8afecc5d55852dae65e6ae2a6a22b2b
 ```
 
 View Key (`enc(S) ++ enc(v) ++ enc(t)`):
 
 ```
-58a8ba7ce9e780c32ba28ecdc159508e8afccb74596c6f29f94eff0552ba4336
-7436bce57cafb4e2ac373fb1313d7a3d8ba3cc9dd7d37e4ddf4ed80c73ff6f07
-56174cc1d26976a5d1a307b2fb4197379a2f8ba40112452f9f7bc92b2d01f104
+680ddee59716eee3eaf6de50dae1b01e8ac49a22fb23eca47322d96e6110bc1796cdaf7458960c5549597591d97dcc488eff1c4c6ab01bfd
+11f813c5160215184e9a3039a6f253136c6565ba171679fdb4ef2226564d03520d93aad9cc8a8315ed6e3f80642e0bc7520bebc54bf8f703
+bac5dda3d8949d6b7a3c34c51f24179b8080fbfab80e1021a33b8879754c03be4133f27bb55da4cdb8afecc5d55852dae65e6ae2a6a22b2b
 ```
 
 Recv Key (`enc(S) ++ enc(V) ++ enc(t)`):
 
 ```
-58a8ba7ce9e780c32ba28ecdc159508e8afccb74596c6f29f94eff0552ba4336
-667506790c9021acfc302d3e6f1d0f65854a061cf87b44b51d3c885dde27da42
-56174cc1d26976a5d1a307b2fb4197379a2f8ba40112452f9f7bc92b2d01f104
+680ddee59716eee3eaf6de50dae1b01e8ac49a22fb23eca47322d96e6110bc1796cdaf7458960c5549597591d97dcc488eff1c4c6ab01bfd
+72b31babb8f985daa19822d91f8eac040cf7d090c7c7c4682893ae0d6e5eb74f78572e3d9f21fe6a6581034ee24ee483b0f791ae733b5767
+bac5dda3d8949d6b7a3c34c51f24179b8080fbfab80e1021a33b8879754c03be4133f27bb55da4cdb8afecc5d55852dae65e6ae2a6a22b2b
 ```
 
 Receiving Address (`enc(S) ++ enc(V)`):
 
 ```
-58a8ba7ce9e780c32ba28ecdc159508e8afccb74596c6f29f94eff0552ba4336
-667506790c9021acfc302d3e6f1d0f65854a061cf87b44b51d3c885dde27da42
+680ddee59716eee3eaf6de50dae1b01e8ac49a22fb23eca47322d96e6110bc1796cdaf7458960c5549597591d97dcc488eff1c4c6ab01bfd
+72b31babb8f985daa19822d91f8eac040cf7d090c7c7c4682893ae0d6e5eb74f78572e3d9f21fe6a6581034ee24ee483b0f791ae733b5767
 ```
 
 Tracking Address (`enc(S)`):
 
 ```
-58a8ba7ce9e780c32ba28ecdc159508e8afccb74596c6f29f94eff0552ba4336
+680ddee59716eee3eaf6de50dae1b01e8ac49a22fb23eca47322d96e6110bc1796cdaf7458960c5549597591d97dcc488eff1c4c6ab01bfd
 ```
 
 ### m/0
@@ -336,38 +337,38 @@ Tracking Address (`enc(S)`):
 Spend Key (`enc(s) ++ enc(v) ++ enc(t)`):
 
 ```
-ea4b455c0ca4612a80764577662c106e2ddda504bfe8dbbb8046bb9207eb2402
-e5a06f069a42ec117326f2f35b72e70cd7502bbff1076f7c707bf93b75edd600
-89cc4fc8023b48936cd3af9259d4732ac42d373064040470ff0b8155003a5b0c
+d77b7e36b10e17e14c017ea6263152039a206ccd541911cd755061e294f332c13789d67191f6cb3e067e0866b4b264af385793a59ed21f1d
+4e5a42010a07d247ec68d98aa01afad88f8c85f28e98e4c63c12c81506e858f77bab315f979ba88b481e48c31a7c1d7b1ab153a36d8d4e1d
+b36d231c45aef93437e83036976879d2843b5da32a5ad60319159a5ab0aeed156a51159078e67719d5f3fcfa1ba3e45956142cfe70137139
 ```
 
 View Key (`enc(S) ++ enc(v) ++ enc(t)`):
 
 ```
-6c9d43624413b329de20094274dbeebbf43535f7ff307242c7fdd5248a088646
-e5a06f069a42ec117326f2f35b72e70cd7502bbff1076f7c707bf93b75edd600
-89cc4fc8023b48936cd3af9259d4732ac42d373064040470ff0b8155003a5b0c
+3a021d295b0b1f1e752071e9df928576f854721cea588147d78b65fd0b3a14152ee534cc6fc475c9a0fa766ff8aec9061ae054f36c56dedc
+4e5a42010a07d247ec68d98aa01afad88f8c85f28e98e4c63c12c81506e858f77bab315f979ba88b481e48c31a7c1d7b1ab153a36d8d4e1d
+b36d231c45aef93437e83036976879d2843b5da32a5ad60319159a5ab0aeed156a51159078e67719d5f3fcfa1ba3e45956142cfe70137139
 ```
 
 Recv Key (`enc(S) ++ enc(V) ++ enc(t)`):
 
 ```
-6c9d43624413b329de20094274dbeebbf43535f7ff307242c7fdd5248a088646
-8640e89f0cb97677ac949a3cd53710c4fd82c5bcfb16d4f45bcbc010a4884a31
-89cc4fc8023b48936cd3af9259d4732ac42d373064040470ff0b8155003a5b0c
+3a021d295b0b1f1e752071e9df928576f854721cea588147d78b65fd0b3a14152ee534cc6fc475c9a0fa766ff8aec9061ae054f36c56dedc
+d8c618a75bf39f791be051369b26e66e3d8da17e63c9a274aec44b4826fd98626cefcd426ae3b3c754654d09997880c4c26a93a8ad8d7877
+b36d231c45aef93437e83036976879d2843b5da32a5ad60319159a5ab0aeed156a51159078e67719d5f3fcfa1ba3e45956142cfe70137139
 ```
 
 Receiving Address (`enc(S) ++ enc(V)`):
 
 ```
-6c9d43624413b329de20094274dbeebbf43535f7ff307242c7fdd5248a088646
-8640e89f0cb97677ac949a3cd53710c4fd82c5bcfb16d4f45bcbc010a4884a31
+3a021d295b0b1f1e752071e9df928576f854721cea588147d78b65fd0b3a14152ee534cc6fc475c9a0fa766ff8aec9061ae054f36c56dedc
+d8c618a75bf39f791be051369b26e66e3d8da17e63c9a274aec44b4826fd98626cefcd426ae3b3c754654d09997880c4c26a93a8ad8d7877
 ```
 
 Tracking Address (`enc(S)`):
 
 ```
-6c9d43624413b329de20094274dbeebbf43535f7ff307242c7fdd5248a088646
+3a021d295b0b1f1e752071e9df928576f854721cea588147d78b65fd0b3a14152ee534cc6fc475c9a0fa766ff8aec9061ae054f36c56dedc
 ```
 
 ### m/0'
@@ -375,38 +376,38 @@ Tracking Address (`enc(S)`):
 Spend Key (`enc(s) ++ enc(v) ++ enc(t)`):
 
 ```
-d0ce5cf6dbcf65e686f93acd06ea7b3a2c3ba85c4801edfe909b9aaea0f1950d
-b1f4e8583a3444c70f2331b85562851e50ff564ea3d962ebb717b64bb5408208
-6b1b87cbad0acf6a556ef6e8a93e9f5d04e875ba3daadaf3f6373b9295e02502
+0822676f915e5b34092b4367f8d3530f699e69d283d3099426f19674a77452ec75232d190bbe7eaa6f1f34cba8ffcd3dfd7773295fdd5f32
+57b758c25b122cbf75423f0968886652512e7afdca469d5411868f696a4a6da61f75bf6702bfd7eee208ecc63bb3b8a12b46353b8992b30a
+377dd1297cdfe349e8feaa3dbffb3edee5a96576853e2ec0fb2e70e90e9847f9d1ad98e789ae7ab8998f61c9b92cd683d0e77bd4882bde32
 ```
 
 View Key (`enc(S) ++ enc(v) ++ enc(t)`):
 
 ```
-8afd6a2bb1c7bacf2b3e50255a829fcb1838d78d4d727b84fa3d16828fab702e
-b1f4e8583a3444c70f2331b85562851e50ff564ea3d962ebb717b64bb5408208
-6b1b87cbad0acf6a556ef6e8a93e9f5d04e875ba3daadaf3f6373b9295e02502
+929f09c0d0de2f4c9aa85ee1c38259bfec29e94ac0ca99962f3d86240dbeaa40827e0cd1140f310799b128549941360a677fd0934634b57e
+57b758c25b122cbf75423f0968886652512e7afdca469d5411868f696a4a6da61f75bf6702bfd7eee208ecc63bb3b8a12b46353b8992b30a
+377dd1297cdfe349e8feaa3dbffb3edee5a96576853e2ec0fb2e70e90e9847f9d1ad98e789ae7ab8998f61c9b92cd683d0e77bd4882bde32
 ```
 
 Recv Key (`enc(S) ++ enc(V) ++ enc(t)`):
 
 ```
-8afd6a2bb1c7bacf2b3e50255a829fcb1838d78d4d727b84fa3d16828fab702e
-3496bb96aaab48254a706f7e8af47860c4ad49f73fbeb602d92b22bffd9cc472
-6b1b87cbad0acf6a556ef6e8a93e9f5d04e875ba3daadaf3f6373b9295e02502
+929f09c0d0de2f4c9aa85ee1c38259bfec29e94ac0ca99962f3d86240dbeaa40827e0cd1140f310799b128549941360a677fd0934634b57e
+d875c1b4a745310b2cba6346e12e72358b06a7e5e69d24bca820e70c4bdabade963b0f30bd280b85762f6f96715180fa9bdee1f3ecaebde9
+377dd1297cdfe349e8feaa3dbffb3edee5a96576853e2ec0fb2e70e90e9847f9d1ad98e789ae7ab8998f61c9b92cd683d0e77bd4882bde32
 ```
 
 Receiving Address (`enc(S) ++ enc(V)`):
 
 ```
-8afd6a2bb1c7bacf2b3e50255a829fcb1838d78d4d727b84fa3d16828fab702e
-3496bb96aaab48254a706f7e8af47860c4ad49f73fbeb602d92b22bffd9cc472
+929f09c0d0de2f4c9aa85ee1c38259bfec29e94ac0ca99962f3d86240dbeaa40827e0cd1140f310799b128549941360a677fd0934634b57e
+d875c1b4a745310b2cba6346e12e72358b06a7e5e69d24bca820e70c4bdabade963b0f30bd280b85762f6f96715180fa9bdee1f3ecaebde9
 ```
 
 Tracking Address (`enc(S)`):
 
 ```
-8afd6a2bb1c7bacf2b3e50255a829fcb1838d78d4d727b84fa3d16828fab702e
+929f09c0d0de2f4c9aa85ee1c38259bfec29e94ac0ca99962f3d86240dbeaa40827e0cd1140f310799b128549941360a677fd0934634b57e
 ```
 
 ### m/0'/16909060
@@ -414,38 +415,38 @@ Tracking Address (`enc(S)`):
 Spend Key (`enc(s) ++ enc(v) ++ enc(t)`):
 
 ```
-17df83b0eb14baecdbeec3a28aae14f160c8e5f325811bb268182e63293a0004
-33e008085c544e574b46edc30444b616f9e4935324e1bb2aa4146a84fdf3f70f
-2937614f4eab320d2c9af3c24c87c32fb1c508c85189df879a030259469eda09
+116cf0c135a095f6457bc7f468e5c288e75c7615ea2066472d61cf1517c8222550d45d12cbf564c4dee15af5b81160a38c705002a849120e
+a14e016af637e34b7709e3c99e872d4c4b49894e14c666d09488eed0ded8e0e61af63aa47f24f7df4fe48769b5bbe5ea12a7422dfe148e22
+1349a3337bad8e1261530b5405f9fa283de25724ea82d5b94cc859c33d9d94062bc7717778cda3885f626eb495cfebdbc6e7a4f4ab6fda01
 ```
 
 View Key (`enc(S) ++ enc(v) ++ enc(t)`):
 
 ```
-8a519096ebca5e78f98204887dd2a914e320d37d628ed9f4b49b21a469c0ef14
-33e008085c544e574b46edc30444b616f9e4935324e1bb2aa4146a84fdf3f70f
-2937614f4eab320d2c9af3c24c87c32fb1c508c85189df879a030259469eda09
+2222c815f7aeba567eb82d97b10a87efc975c58d05cea618da959a124ac57c7493cb59e24fcd54e61183db1ca7778cb995d48704edd36dd9
+a14e016af637e34b7709e3c99e872d4c4b49894e14c666d09488eed0ded8e0e61af63aa47f24f7df4fe48769b5bbe5ea12a7422dfe148e22
+1349a3337bad8e1261530b5405f9fa283de25724ea82d5b94cc859c33d9d94062bc7717778cda3885f626eb495cfebdbc6e7a4f4ab6fda01
 ```
 
 Recv Key (`enc(S) ++ enc(V) ++ enc(t)`):
 
 ```
-8a519096ebca5e78f98204887dd2a914e320d37d628ed9f4b49b21a469c0ef14
-b2aac2520ba5a2d4ee78796b9f8b0c563df10c96af7b26979268d5a38560ab06
-2937614f4eab320d2c9af3c24c87c32fb1c508c85189df879a030259469eda09
+2222c815f7aeba567eb82d97b10a87efc975c58d05cea618da959a124ac57c7493cb59e24fcd54e61183db1ca7778cb995d48704edd36dd9
+66e05f79e5e51cf0479d65aa8e07b03c775dfbaa0f98dfae877c8c2f80320e1d16ae875f4fab22f6e177288fcc61ada8ccbfa08a983c7cab
+1349a3337bad8e1261530b5405f9fa283de25724ea82d5b94cc859c33d9d94062bc7717778cda3885f626eb495cfebdbc6e7a4f4ab6fda01
 ```
 
 Receiving Address (`enc(S) ++ enc(V)`):
 
 ```
-8a519096ebca5e78f98204887dd2a914e320d37d628ed9f4b49b21a469c0ef14
-b2aac2520ba5a2d4ee78796b9f8b0c563df10c96af7b26979268d5a38560ab06
+2222c815f7aeba567eb82d97b10a87efc975c58d05cea618da959a124ac57c7493cb59e24fcd54e61183db1ca7778cb995d48704edd36dd9
+66e05f79e5e51cf0479d65aa8e07b03c775dfbaa0f98dfae877c8c2f80320e1d16ae875f4fab22f6e177288fcc61ada8ccbfa08a983c7cab
 ```
 
 Tracking Address (`enc(S)`):
 
 ```
-8a519096ebca5e78f98204887dd2a914e320d37d628ed9f4b49b21a469c0ef14
+2222c815f7aeba567eb82d97b10a87efc975c58d05cea618da959a124ac57c7493cb59e24fcd54e61183db1ca7778cb995d48704edd36dd9
 ```
 
 ### BIP 39 compatibility

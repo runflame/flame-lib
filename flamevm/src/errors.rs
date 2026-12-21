@@ -51,7 +51,7 @@ pub enum VMError {
     #[error("Item is not an Scalar")]
     TypeNotScalar,
 
-    /// This error occurs when 32 bytes do not encode a canonical Scalar.
+    /// This error occurs when 56 bytes do not encode a canonical Scalar.
     #[error("Invalid Scalar encoding")]
     InvalidScalarEncoding,
 
@@ -96,8 +96,8 @@ pub enum VMError {
     #[error("Division by zero")]
     DivByZero,
 
-    /// `mod252` accepts at most 64 raw bytes.
-    #[error("Byte payload too long for mod252 (max 64 bytes)")]
+    /// `mod446` accepts at most 112 raw bytes.
+    #[error("Byte payload too long for mod446 (max 112 bytes)")]
     BytesTooLongForModReduction,
 
     /// This error occurs when `size` is applied to a type that has no length.
@@ -169,8 +169,8 @@ pub enum VMError {
     #[error("PredicateTree must have at least one program")]
     EmptyPredicateTree,
 
-    /// This error occurs when a compressed Ristretto point fails to decompress.
-    #[error("Invalid Ristretto point")]
+    /// This error occurs when a compressed decaf448 point fails to decompress.
+    #[error("Invalid decaf448 point")]
     InvalidPoint,
 
     /// This error occurs when a program index is outside `0..programs.len()`.

@@ -270,7 +270,7 @@ delay the transaction; it is the sender's claim, covered by the TxID.
 ```console
 $ cargo run -p flamed --features devnet -- genesis \
       --chainparams flamed/configs/chainparams.toml --out ./genesis.json
-genesis 563be4e6c7091c4b559dba0fc2b9ff7848470841843e9fd623f3f0447d7c6eb3 with 1 allocation(s) -> ./genesis.json
+genesis bc4c8866b32c58b8aa9e6893c20855729297d13227e11a1258d5ba80a394352c with 1 allocation(s) -> ./genesis.json
 
 $ cargo run -p flamed --features devnet -- run --config flamed/configs/flamed.toml
 flamed: height 0 with 1 unspent contract(s), 0 block(s) archived

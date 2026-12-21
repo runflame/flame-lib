@@ -131,7 +131,7 @@ X = v*R      (recipient)
 ```
 
 `V` must satisfy [FlameKD's key validation](flamekd.md#group-and-representations).
-The recipient MUST decode `R` with Ristretto decoding
+The recipient MUST decode `R` with decaf448 decoding
 and MUST reject an encoding that is invalid or decodes to the identity. With
 `v` nonzero and a prime-order group, `X` is then never the identity.
 
@@ -209,14 +209,14 @@ The note is:
 | Offset | Size | Field | |
 | ---: | ---: | --- | --- |
 | 0 | 1 | version, `0x01` | clear |
-| 1 | 32 | `enc(R)` | clear |
-| 33 | 16 | SIV tag | clear |
-| 49 | 8 | `LE64(qty)` | encrypted |
-| 57 | 32 | `enc(flv)` | encrypted |
-| 89 | N | memo | encrypted |
+| 1 | 56 | `enc(R)` | clear |
+| 57 | 16 | SIV tag | clear |
+| 73 | 8 | `LE64(qty)` | encrypted |
+| 81 | 56 | `enc(flv)` | encrypted |
+| 137 | N | memo | encrypted |
 
-A note is `89 + N` bytes, and the memo's length is public: `N` is the note's
-length minus 89. The memo MUST be at most 4006 bytes, so the note fits the
+A note is `137 + N` bytes, and the memo's length is public: `N` is the note's
+length minus 137. The memo MUST be at most 3958 bytes, so the note fits the
 [TxLog Data blob](encoding.md#txlog) without additional framing.
 
 ## Building the transaction
@@ -272,7 +272,7 @@ A wallet processes each `Output` of a transaction's log as follows:
    skip the output. Otherwise note which `(branch, n)` it is.
 2. If the payload is a `ClearToken`, the output is owned and open; it needs
    no note. Its memo is the entry immediately following the `Output` if
-   that entry is `Data` of at most 4006 bytes, read as plain bytes, and
+   that entry is `Data` of at most 3958 bytes, read as plain bytes, and
    empty otherwise: whoever pays a `ClearToken` chooses that entry, and
    nothing longer is a memo a sender writes. Neither case affects the
    amount. If the
@@ -282,15 +282,15 @@ A wallet processes each `Output` of a transaction's log as follows:
    it is not `Data`, the result is **no note**.
 4. If the note is empty, the result is **malformed**. If byte 0 is not
    `0x01`, the result is **unknown version**; a later version may have
-   another length. If the note is shorter than 89 bytes, the result is
+   another length. If the note is shorter than 137 bytes, the result is
    **malformed**.
-5. Decode `R` from bytes 1..33. If it is invalid or the identity, the result
+5. Decode `R` from bytes 1..57. If it is invalid or the identity, the result
    is **malformed**.
 6. Compute `X = v_n*R`, then `siv_key` from `R`, `S_n` (the output's
-   predicate), `V_n`, and `X`. Decrypt bytes 33.. with AES-128-SIV and no
+   predicate), `V_n`, and `X`. Decrypt bytes 57.. with AES-128-SIV and no
    associated data. If authentication fails, the result is
    **undecryptable**.
-7. Read `qty` from plaintext bytes 0..8, `flv` from bytes 8..40, and the memo
+7. Read `qty` from plaintext bytes 0..8, `flv` from bytes 8..64, and the memo
    from the rest. If `flv` is not a canonical scalar encoding, the result is
    **malformed**.
 8. Compute both blinding factors from the same inputs. If
@@ -405,7 +405,7 @@ A sender or a recipient can show a third party what one output holds.
 | Opening `(qty, flv, qty_blinding, flv_blinding)` | 104 bytes | Check the quantity and flavor against the published commitments. | Nothing. The memo stays private, and the check needs neither the note nor its version. |
 | `siv_key` | 32 bytes | Read the note, including the memo. | Nothing, but the holder cannot check the amount against the commitments. |
 | `siv_key` and both blinding factors | 96 bytes | Read the note and check it. | Nothing. |
-| `X` | 32 bytes | Everything above. | Every output whose `r` was reused or related, and anything else ever derived from this exchange. A recipient that computes `v*R` on request for any `R` offered to it also answers Diffie-Hellman queries on `v`. |
+| `X` | 56 bytes | Everything above. | Every output whose `r` was reused or related, and anything else ever derived from this exchange. A recipient that computes `v*R` on request for any `R` offered to it also answers Diffie-Hellman queries on `v`. |
 
 To prove an amount, disclose the opening; add `siv_key` only when the memo
 is part of what is being proved. Disclosure interfaces MUST NOT return `v` or
@@ -435,7 +435,7 @@ in [Sender randomness](#sender-randomness), [The shared secret](#the-shared-secr
 The binding follows
 [HPKE](https://www.rfc-editor.org/rfc/rfc9180.html#section-4.1), whose
 key schedule takes the sender's ephemeral key and the recipient's public key
-alongside the shared secret. In ristretto255 no known attack needs it: the
+alongside the shared secret. In decaf448 no known attack needs it: the
 group has prime order and one encoding per point, so `v*R' = v*R` only when
 `R' = R`. It is kept because it makes the construction the one HPKE's
 analysis covers, and because it keeps keys distinct if a later version
@@ -471,7 +471,7 @@ possible, and it adds a MAC, an encrypted memo, and a version byte.
 
 These vectors use a binary seed of 64 zero bytes on testnet, account 0. This
 is public test material, not a seed to use for funds. `r` is given as its
-canonical encoding. Notes are split at 32-byte boundaries; concatenate the
+canonical encoding. Notes are split at 56-byte boundaries; concatenate the
 lines without whitespace.
 
 ### Payment with a memo
@@ -479,41 +479,40 @@ lines without whitespace.
 Recipient `m/35263'/1'/0'/0/0`, Receiving Address:
 
 ```
-t1psxy35zgz289wuj33pm05vkl3sr40xp3ecdacw0dmuzu688wufwswqs2mci16nffdydssku2e5knfkchmr8vtr8y0dxvwr0w8j9j8rxw22tsxs3skplgjp
+t1p33f8237kyaftnka2gg68a5h2fl3rr0wxry09z98zqq3ym709accsehq7n83sshe96k0qt8rs0ktnmds5afxzpkm2crsdxu5i1nfya74ad8w04j70k7wf0vmtjw3wrd6cj0ge9eglhpqz6pqv8d6v4a3ll90erlns5r67y0ycglcpj858t690tgq3xlcay6aka
 ```
 
 Inputs:
 
 ```
-v     7b4ac2f41156ceb0d35a9631311fe799b2f5c258e36d4f7da7b36d0599ecf804
-r     0101010101010101010101010101010101010101010101010101010101010101
+v     65263e9e178732d5be15a7e0d9fd2485fb92d3247e88b58643dc66c25c35399c5b5d2b9d803677421e400862ad4d2cfff766046f7727673f
+r     0101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101
 qty   40000000000
-flv   0100000000000000000000000000000000000000000000000000000000000000
+flv   0100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 memo  "invoice 42" (10 bytes)
 ```
 
 Derived values:
 
 ```
-S             0c0c48d048128e5772518876fa32df8c07579831ce1bdc39eddf05cd1ceee25d
-V             d4d29691b085b8acd2d34db17d8cec58ce47b4cc70dee3c8b238cce529703423
-R             3e440469a098036d89ffb2d77a4542928f2f74c2b5769da7480736ace829dc10
-X             fa3c8a0c613bb5c159d74ca95045846a59c443fa5897c3b4645a0ecb2980a836
-qty_blinding  a4c09913a10fc47b6b6a3ba823b078e20808900d822758d31dfe8f9c3a39df0b
-flv_blinding  414e5f225386ac298f99e42f858b307dd0b569ba0b2139f50975209d05712b0f
-siv_key       fcbfb5bcb360103d22a8e7601bc81948f4621f170cbd9f433fdc15fecf6c3ff7
-C_qty         8c5d58713758003e3a1bec088486046f59bf3dad7219a1633469d0bf9bbb6700
-C_flv         38185a383a8984641e76d7490e98528beeddd4c25348f1d95e96353c25a9e51f
-tag           d47cb53a92befd875389aa7600883e5c
+S             0c6293aa3eb13a95cedd5211a3f697527f118dee30c8f288a71001126fcf2f718866e0f4cf1842f92eacf02ce383ecb9edb0a7526106db56
+V             9a49df57ad3b9f5979f6f392f66d72745c36eb127a325ca3f70805a081876e995ec7ff2bf23fce141ebc479308fe0323d0ebd15eb40226fe
+R             e08c7dd15b10c48974de0db7d08e4a8d5420dd71b07724b593b1a25285c38d281e8d7dd36d1c7d571a2893782c0c7a4e17eba6a502ef04f9
+X             50de363de1dba6ab3fe4f408ee557b0e0259eb40846df01680020a721041054c2aaf3bde3ee783b19477e45f3bff5cacc8f01de8d168974f
+qty_blinding  d3da03bdbe09146a1e801b1c087eea2064ae300cb40a1193c148ba627421067995c866ef4256bb5d6d9ee95808263af1244c1448a2653413
+flv_blinding  7193f14d93a776cf4ad48323d4adb24f394bf29074a539a9e1de63ddf22d5ca56204eb1d7d388f9102ec985c64b98115d02b13ce40b48939
+siv_key       53fa1e8edf606cae565b3152bf7b04c48a3b2b9e86bd07390e18390173a1874c
+C_qty         e0c6cfa43c57bc5797be4dc194dd7be20c102b2c394eab7a6af08e990993e2ad03d163b901c136397b26584c9630c578bce3c7f72589e551
+C_flv         fe437411e470b7b096a63c9aea8dd9965b4b542c11bcaa4a964f5f2e0af87ad1be6f1df6dc7854657851796d3863069fc68c962e7c515061
+tag           cf7d49bd4436c91ec49c1ba4838e008c
 ```
 
-Note (99 bytes):
+Note (147 bytes):
 
 ```
-013e440469a098036d89ffb2d77a4542928f2f74c2b5769da7480736ace829dc
-10d47cb53a92befd875389aa7600883e5ceaa9693d564bfa2749451ac4a5acdc
-1c8d458ab3cecdd2e620cc816089e8a22673e615ca6688bec17efcfa853bd789
-d496c2
+01e08c7dd15b10c48974de0db7d08e4a8d5420dd71b07724b593b1a25285c38d281e8d7dd36d1c7d571a2893782c0c7a4e17eba6a502ef04
+f9cf7d49bd4436c91ec49c1ba4838e008c53cccf431e3d37e13e9ebfda838b8a7beed8aa24dbff6fd503dced6c0849e1b221d286b9a2254e
+19350aaa9c04047094f658c3b4c24d9a623063c52aada5297b3802f2081b1368b96d9c
 ```
 
 ### Change, no memo
@@ -521,38 +520,38 @@ d496c2
 Recipient `m/35263'/1'/0'/1/0`, Receiving Address:
 
 ```
-t1lrkq0dfkh4q83pxp96rp62a4tlnn3ajw9gafvhd2uyg5vv3kmslsmupuudi1jsfchad5fkfjgs6z8flt4z5myzmtmue7nkh5rs87fzay5xk5zdsspe08qm
+t1u6svphqwzxstm2f8tj4al7fhg8vjxc45qjpnlgf2u55xmec20x7s0uzfgatmwm6aplf0z8wnr6sgegmh69v9kukxxczg6hjki1ds5m5pkvk24x2mnacg0jxvnaktn2dv3ydv3gt7237l89uksryh7qyn6fsqjpm7246qlprve43pjnlac6gzxzxdmcdv3w0xxl
 ```
 
 Inputs:
 
 ```
-v     f71608bf3cb3a0dd14548b346ff0895205c884b77cc2759f530a3c08f06af005
-r     0202020202020202020202020202020202020202020202020202020202020200
+v     2459eaa3b838406fd5648a90710fc56d7e5b6af16bb15e468ee2e5203189659ab908d1dfaefd6a87f0c3bb2bdda602574fd625e00cc84a22
+r     0202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020200
 qty   99000000000
-flv   0100000000000000000000000000000000000000000000000000000000000000
+flv   0100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 memo  "" (0 bytes)
 ```
 
 Derived values:
 
 ```
-S             f8ec07b536bd407884c12e861d2bb55fe738f64e2a3a965daae111463236dc3f
-V             94138bf5b44d932443423a7eba8a9b20b6bdf33e9daf41c0fe48ba4a1ad41361
-R             94f918d7c467161ccf16f49e03541bb01c9613c1d5d9661251e4b09dc0d4df6f
-X             62cb64914c21ac6d6a5bb3f7aa50fb1200a3255d648cc09b1ca85a41b8cf705c
-qty_blinding  5bfe4512ffa637e18ca856667d1a7252f95647c6b2d62b3cb6d6123d8359e20c
-flv_blinding  11aab0c5db0f826c5aa4594e13c8698d66fc740bf86dac05e17834364f433f07
-siv_key       970f556ca15017adda4240dc7ff7e63025ee5c8e1f5d9624e2563479cb97529a
-C_qty         68b16eb4d12328cae5a907d543f6ff3618a30c4011a9503296d7416d1975f669
-C_flv         8e9dde6f51f4c670565d76810e73c5179653c576e3aec7b5f1e418add1e8943c
-tag           269e9e0cda8e0b63207ca6e4ef90b8d5
+S             e6a0c0dc0e11a0bda9275cabdff93741d92362b404833fa12ae5286de70a79bd07f0494757b76f5d0fd2f11dd31ea08ca377d1585b72c636
+V             6c29ba06ccb2aa656e7dc21f23327db2e6a6b2246b2285f951f7ce5e5a0325fc024f4980241df955d03e11b33588653ff71a408c2337786b
+R             88cc2a57682173123039bf5bf8074cc352830666d8ccb0841060b99d8c05c297dba5984ee7d1008d042c90951994a5c0163ef2ae95e83df1
+X             e48b9ed0bbc3cfbc63c362e78a41be71b4840b206486b83ae764518cc4eb0a69b9ec825f5bbd92510156c507aa5774ec527cf2537f0f6919
+qty_blinding  3aa3c13b28113b5cc1e96295ba8cf13d199a4bb2bea8fd97d015b7a2b174a1818691c30717ab12725490c27200e76a536c6dc30b27c5fb20
+flv_blinding  cf7b698e903eb0b2af5461554c3a561cbdf4059914309c779444536c2af46ef1265fb3d4e0de084d9cc04e5586ec93bf044010c7c1742139
+siv_key       d5515977d8e24b7bf53cba21196c77b1a2d8421982862333d0bcc359a8da6fb8
+C_qty         74c12b04e26b540f1bb975b6fb4cbf3c0dcb85e932e48c9b5d055540a08c4708a7eec5ba325a9e0a81c62c09b72a6280efa96b4c44a7dbd0
+C_flv         1c653ba4e956b5344de277bacee8a89c9640ff30e543cf600454fd84e326b16bbd1e291db7a4d2625e349ff1dc12d51326b912fd78067e8d
+tag           290e511edad86ccdb7a3641309f06444
 ```
 
-Note (89 bytes):
+Note (137 bytes):
 
 ```
-0194f918d7c467161ccf16f49e03541bb01c9613c1d5d9661251e4b09dc0d4df
-6f269e9e0cda8e0b63207ca6e4ef90b8d58c3a010fde4de2174c7a96d403f52f
-657f63b6cb0482814fd2e993170934740d2098c2b126cf72d0
+0188cc2a57682173123039bf5bf8074cc352830666d8ccb0841060b99d8c05c297dba5984ee7d1008d042c90951994a5c0163ef2ae95e83d
+f1290e511edad86ccdb7a3641309f064443aff153a07b59d594e78e7f54f0810b01288e638b62571c71db70cf2e36faa4202b6db73b4a900
+6fd18c67512bb434b8ebb5147bccbc63a92106ee3da742a98e
 ```

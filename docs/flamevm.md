@@ -197,7 +197,7 @@ Storage-purchase pricing and issuance are specified in
 
 Ownership: every type on the stack is always owned. FlameVM does not allow reference-counting, borrowed stack values or implicit copies. Read-only actor queries retain the same ownership and checkout rules; they restrict effects rather than borrowing actor state.
 
-Plain data types: scalars, immutable Cells, Ristretto points. These can be copied and ported.
+Plain data types: scalars, immutable Cells, decaf448 points. These can be copied and ported.
 
 Structured data types: dicts that are used as lists, dictionaries and enum variants. Dicts cache sticky copyability, portability and droppability capabilities (see §Dict).
 
@@ -290,7 +290,7 @@ Body lookup and cross-domain access follow
 [Resolution and witness context](cells.md#resolution-and-witness-context).
 
 Group-element validation remains lazy: decoding a Point or Token preserves its
-32-byte compressed representation without decompression. Cryptographic use
+56-byte compressed representation without decompression. Cryptographic use
 performs that validation. This permits byte-identical public/private encoding;
 it does not make invalid points usable.
 
@@ -330,8 +330,8 @@ Canonical `pushint` opcode width boundaries:
 
 ### Scalar values
 
-Flame scalars are elements of the field modulo the Ristretto255 group order
-`ℓ = 2^252 + 27742317777372353535851937790883648493`. A value is the unsigned
+Flame scalars are elements of the field modulo the decaf448 group order
+`ℓ = 2^446 - 13818066809895115352007386748515426880336692474882178609894547503885`. A value is the unsigned
 residue in `[0, ℓ)`; its wire representation is specified in
 [encoding](encoding.md#primitives-and-containers). There is no stored sign.
 Addition, multiplication, and negation are
@@ -364,8 +364,8 @@ There is no separate VM String type. Bounded data, signatures and hashes use
 Cell payloads. Blob fields follow [the byte-blob layout](encoding.md#primitives-and-containers).
 Applications define layouts for larger pure-data transfers;
 programs use explicit `pushcell exec` continuation. `CellValue::from_bytes` and
-`CellValue::script` are fallible, enforcing the single-payload capacity; fixed
-32-byte Point, Scalar and Contract-ID constructors are bounded by construction.
+`CellValue::script` are fallible, enforcing the single-payload capacity; fixed-size
+56-byte Point and Scalar and 32-byte Contract-ID constructors are bounded by construction.
 
 **Prover-side witness variants.** `CellValue` holds
 `CellRef + Option<Arc<CellWitness>>` directly, without another byte-container
@@ -388,15 +388,15 @@ Host witness collection includes program Cells in Contract payloads and cached
 nested Dict values, so `exec`/`open` can retain their private assignments. These
 overlays never supply an absent public body or hydrate an omitted Dict branch.
 
-**`pushpoint` also carries witnesses.** Because the `pushpoint` instruction's in-memory operand is a `Point` (not a raw `[u8; 32]`), the prover can attach a `Point::Commitment` / `Point::Predicate` witness to a literal point pushed via `pushpoint` — not only via a literal `CellValue::point`. The wire encoding stays the canonical 32 bytes regardless.
+**`pushpoint` also carries witnesses.** Because the `pushpoint` instruction's in-memory operand is a `Point` (not a raw `[u8; 56]`), the prover can attach a `Point::Commitment` / `Point::Predicate` witness to a literal point pushed via `pushpoint` — not only via a literal `CellValue::point`. The wire encoding stays the canonical 32 bytes regardless.
 
 ### Point
 
-Ristretto255 group element. Stored as compressed 32-byte encoding. Used to represent public keys, Pedersen commitments, and Taproot predicates.
+decaf448 group element. Stored as compressed 56-byte encoding. Used to represent public keys, Pedersen commitments, and Taproot predicates.
 
-**Prover-side variants.** On the prover side a Point may carry typed witness data while still serializing to the same canonical 32 bytes:
+**Prover-side variants.** On the prover side a Point may carry typed witness data while still serializing to the same canonical 56 bytes:
 
-- `Point::Opaque(CompressedRistretto)` — verifier's view; no witness.
+- `Point::Opaque(CompressedDecaf)` — verifier's view; no witness.
 - `Point::Commitment(Commitment::Open(value, blinding))` — Pedersen commitment with cleartext opening (used by [`commit`](#commit) / [`expr`](#expr) to skip re-opening).
 - `Point::Predicate(PredicateTree)` — Taproot predicate with an executable Cell graph (used by [`contract`](#contract) / [`output`](#output) to attach an unlock witness, and by [`signtx`](#signtx) / [`signcall`](#signcall) for the verification key).
 
@@ -441,7 +441,7 @@ Dict is a versatile data structure for representing lists, dictionaries and even
 
 Keys are `Scalar` values. Canonical iteration follows unsigned numeric order
 of residues in `[0, ℓ)`: a near-order key such as `ℓ-1` sorts after small keys.
-All serialized dictionaries use the same `cells::Trie`, with fixed 32-byte
+All serialized dictionaries use the same `cells::Trie`, with fixed 56-byte
 big-endian paths. Sequential keys `0..n-1` are a list convention, not another encoding.
 
 **Runtime representations.** `dict` and host construction create a native ordered
@@ -806,7 +806,7 @@ These context markers do not grant write permission. The restrictions in
 | 0k | [push:k](#pushk-and-friends) | | ø → scalar | Push a small literal scalar 0–15 inline. |
 | 10–18 | [pushint8/16/64/128 \[s\], pushint](#pushk-and-friends) | | ø → scalar | Push a scalar with a canonical width-class payload. |
 | 19 | Reserved | | | Former pushstr; native execution rejects it. |
-| 1a | [pushpoint](#pushpoint) | | ø → point | Push a literal 32-byte Ristretto point. |
+| 1a | [pushpoint](#pushpoint) | | ø → point | Push a literal 56-byte decaf448 point. |
 | 1b | [pushtoken](#pushtoken) | | flv → token | Mint a zero-qty `ClearToken` of the given flavor (placeholder). |
 | 1c | [drop](#drop) | | x → ø | Discard a droppable value off the top of the stack. |
 | 1d | [nop](#nop) | | ø → ø | Do nothing — useful as a padding / alignment hook. |
@@ -815,12 +815,12 @@ These context markers do not grant write permission. The restrictions in
 | 2k | [dup:k](#dupk) | | x\_k … x\_0 → x\_k … x\_0 x\_k | One-byte `dup` with `k` ∈ 0..=15 baked into the opcode. |
 | 3k | [roll:k](#rollk) | | x\_k … x\_0 → x\_{k-1} … x\_0 x\_k | One-byte `roll` with `k` ∈ 0..=15 baked into the opcode. |
 |    |  **Cell bytes**  | | | |
-| 40 | [readuint](#readuint) | | s n → s' x 1 \| s 0 | Read 0..32 bytes from a Slice as a canonical LE Scalar. |
-| 41 | [readscalar](#readscalar) | | s → s' x 1 \| s 0 | Read a full canonical 32-byte LE Scalar from a Slice. |
+| 40 | [readuint](#readuint) | | s n → s' x 1 \| s 0 | Read 0..56 bytes from a Slice as a canonical LE Scalar. |
+| 41 | [readscalar](#readscalar) | | s → s' x 1 \| s 0 | Read a full canonical 56-byte LE Scalar from a Slice. |
 | 42 | [readbytes](#readbytes) | | s b n → s' b' 1 \| s b 0 | Copy N Slice bytes into a Builder; overflow hard-fails. |
 | 43 | [readpoint](#readpoint) | | s → s' p 1 \| s 0 | Read 32 opaque Point bytes from a Slice; preserve refs. |
-| 44 | [writeuint](#writeuint) | | b x n → b' | Write the low 0..32 bytes of a Scalar into a Builder. |
-| 45 | [writescalar](#writescalar) | | b x → b' | Write the full canonical 32-byte LE Scalar into a Builder. |
+| 44 | [writeuint](#writeuint) | | b x n → b' | Write the low 0..56 bytes of a Scalar into a Builder. |
+| 45 | [writescalar](#writescalar) | | b x → b' | Write the full canonical 56-byte LE Scalar into a Builder. |
 | 46 | [appendbytes](#appendbytes) | | s b → s' b' | Append all unread bytes; preserve unread refs. |
 | 47 | [writezeros](#writezeros) | | b n → b' | Append `n` zero bytes to a Builder; preserve refs. |
 | 48 | [bitnot](#bitnot) | | b → b' | Invert Builder payload bytes in place; preserve refs. |
@@ -838,7 +838,7 @@ These context markers do not grant write permission. The restrictions in
 | 53 | [add](#add) | | x y → z | Add scalars (or Expressions); Point/MSM operands lift to MSM. |
 | 54 | [mul](#mul) | | x y → z | Multiply scalars (or CS gate); Scalar·Point or Scalar·MSM lift to MSM. |
 | 55 | [divmod](#divmod) | | x z → d r | Centered integer division toward zero — push quotient and remainder. |
-| 56 | [mod252](#mod252) | | bytes → scalar | Reduce a ≤64-byte zero-ref payload modulo ℓ. |
+| 56 | [mod446](#mod446) | | bytes → scalar | Reduce a ≤112-byte zero-ref payload modulo ℓ. |
 | 57 | [not](#not) | | x → y | Logical NOT for scalars; structural negation for Constraints. |
 | 58 | [and](#and) | | a b → c | Logical AND for scalars; lifts to Constraint conjunction in CS. |
 | 59 | [or](#or) | | a b → c | Logical OR for scalars; lifts to Constraint disjunction in CS. |
@@ -990,7 +990,7 @@ Pushes an [`Scalar`](#scalar-values). The encoder picks the narrowest of these f
 - `0x12`/`0x13` — `pushint16`, 2-byte LE payload `m`, producing `m` / `-m mod ℓ`.
 - `0x14`/`0x15` — `pushint64`, 8-byte LE payload `m`, producing `m` / `-m mod ℓ`.
 - `0x16`/`0x17` — `pushint128`, 16-byte LE payload `m`, producing `m` / `-m mod ℓ`.
-- `0x18` — `pushint` full form, the 32-byte canonical residue.
+- `0x18` — `pushint` full form, the 56-byte canonical residue.
 
 The decoder rejects values that fit a narrower class, including full-width
 values with a compact modular-negation form. Zero has only the immediate
@@ -1038,7 +1038,7 @@ The transaction commits its original program graph, not the last Cell executed.
 
 ø → _point_
 
-Reads 32 more bytes and pushes them as a [Point](#point). Bytes are not decompressed eagerly — invalid Ristretto encodings only fail when consumed by a downstream opcode.
+Reads 56 more bytes and pushes them as a [Point](#point). Bytes are not decompressed eagerly — invalid decaf448 encodings only fail when consumed by a downstream opcode.
 
 ### pushtoken
 
@@ -1191,7 +1191,7 @@ An end-of-payload snapshot has zero bytes but may still have unread references.
 
 _s n_ → _s' x 1_ | _s 0_
 
-Reads `0..=32` whole bytes as an unsigned little-endian canonical Scalar.
+Reads `0..=56` whole bytes as an unsigned little-endian canonical Scalar.
 Zero bytes produce zero. Short input or an integer at least the scalar order
 soft-fails without advancing either cursor. Invalid counts hard-fail.
 No masking of partial bytes and no modular reduction occur.
@@ -1200,7 +1200,7 @@ No masking of partial bytes and no modular reduction occur.
 
 _s_ → _s' x 1_ | _s 0_
 
-Equivalent to `32 readuint`: read the full canonical 32-byte LE Scalar.
+Equivalent to `56 readuint`: read the full canonical 56-byte LE Scalar.
 
 ### readbytes
 
@@ -1214,7 +1214,7 @@ advances; unread references remain accessible.
 
 _b x n_ → _b'_
 
-Appends the first `0..=32` bytes of the Scalar's canonical LE representation.
+Appends the first `0..=56` bytes of the Scalar's canonical LE representation.
 Selected low bytes are truncated, not fit-checked. Invalid counts or capacity
 overflow hard-fail; precharge copying before mutation.
 
@@ -1222,7 +1222,7 @@ overflow hard-fail; precharge copying before mutation.
 
 _b x_ → _b'_
 
-Equivalent to `32 writeuint`: append the full canonical 32-byte LE Scalar.
+Equivalent to `56 writeuint`: append the full canonical 56-byte LE Scalar.
 
 ### appendbytes
 
@@ -1256,7 +1256,7 @@ once and duplicate them: program reference cursors do not rewind on jumps.
 
 _s_ → _s' p 1_ | _s 0_
 
-Reads 32 bytes as a [Point](#point). Soft-fail on insufficient bytes.
+Reads 56 bytes as a [Point](#point). Soft-fail on insufficient bytes.
 The operand must be a Slice. Advance only its byte cursor, leaving refs intact;
 short input changes neither cursor. Copies share the Cell allocation and no
 suffix buffer is allocated. Point decompression remains a later consumer's job.
@@ -1265,7 +1265,7 @@ suffix buffer is allocated. Point decompression remains a later consumer's job.
 
 _b p_ → _b'_
 
-Append the Point's 32-byte public compressed representation. Preserve Builder
+Append the Point's 56-byte public compressed representation. Preserve Builder
 refs and payload prefix. Capacity and gas are checked before writing. Private
 commitment/predicate annotations are not serialized or attached to the Builder.
 
@@ -1372,11 +1372,11 @@ the same sign as `X`. Returns `D mod ℓ` and `R mod ℓ` as scalars. For exampl
 This is integer division, not multiplication by a field inverse; no R1CS
 division gadget is allocated. Available in external and internal contexts.
 
-### mod252
+### mod446
 
 _s_ → _scalar_
 
-Consumes a zero-ref Cell/Slice/Builder payload of up to 64 bytes as a
+Consumes a zero-ref Cell/Slice/Builder payload of up to 112 bytes as a
 little-endian unsigned integer, reduces modulo ℓ, and pushes a canonical Scalar.
 Longer payloads fail `BytesTooLongForModReduction`.
 
@@ -1643,7 +1643,7 @@ The current_predicate is the predicate stored on the enclosing `CallKind::Contra
 
 _pred tag_ → _scalar_
 
-Pops `tag` (zero-ref byte source) and `pred` (zero-ref byte source, exactly 32 bytes — a compressed Ristretto predicate point). Pushes `flavor_from_predicate(pred, tag)` as `Scalar`. Pure helper: no CS, no txlog entry, no predicate-context requirement. Domain separator is `flamevm.issuepriv.flavor` (consensus-fixed). Hard-fails `IndexOutOfRange` if `pred` is not exactly 32 bytes.
+Pops `tag` (zero-ref byte source) and `pred` (zero-ref byte source, exactly 56 bytes — a compressed decaf448 predicate point). Pushes `flavor_from_predicate(pred, tag)` as `Scalar`. Pure helper: no CS, no txlog entry, no predicate-context requirement. Domain separator is `flamevm.issuepriv.flavor` (consensus-fixed). Hard-fails `IndexOutOfRange` if `pred` is not exactly 32 bytes.
 
 The confidential token's flv commitment is unblinded, so its point uniquely determines this scalar — meaning a consumer who knows the issuing predicate's point and the tag can recompute the flavor and check that an incoming Token belongs to the expected issuance domain.
 
@@ -1967,7 +1967,7 @@ Asynchronous message-send. Pops operands top-first:
 1. `addr` (Cell) — exactly one canonical ActorAddress; Init and Restore carry
    their native constructor/state reference.
 2. `gas` (`Scalar`) — gas allotment.
-3. `refund` (32-byte zero-ref payload) — bounce predicate point.
+3. `refund` (56-byte zero-ref payload) — bounce predicate point.
 4. `arg` — one portable Value, delivered as the initial stack item. A caller
    may pass a Flame Token directly or group it with other fields in a Dict
    for the destination actor to spend with `addstorage`.
@@ -2216,7 +2216,7 @@ Same call-frame mechanics as [`open`](#open) — taproot reveal is replaced by s
 
 1. Pops `arg` (one portable Value) and `gas`. A non-portable
    argument hard-fails `NonPortableInCall` before child entry.
-2. Pops `sig` (zero-ref byte source, exactly 64 bytes — Schnorr signature).
+2. Pops `sig` (zero-ref byte source, exactly 112 bytes — Schnorr signature).
 3. Pops `script` (Cell reference), resolves its executable root, and pops `contract`.
 4. Builds `signcall_message(script.id())` via a Merlin transcript labelled
    `flamevm.signcall`, committing to the factual highest-level hash of the
@@ -2338,7 +2338,9 @@ multipliers/items; and MSM/decrypt verification charges decompression plus the
 scheduled final MSM. Prover and verifier take the same charges.
 
 The reference cryptographic operation costs were calibrated with
-`cargo bench -p flamevm --bench gas` on 2026-08-23 on an arm64 machine. One gas
+`cargo bench -p flamevm --bench gas` on 2026-08-23 on an arm64 machine. These
+measurements are of the ristretto255 stack; the prices have not been
+re-measured since the move to decaf448. One gas
 was conservatively treated as approximately 100 ns of reference verifier work.
 Representative medians were:
 
@@ -2347,7 +2349,7 @@ Representative medians were:
 | SHA-256, 64 KiB | 132.45 µs |
 | SHA-512, 64 KiB | 85.12 µs |
 | SHA3-256 / Keccak-256, 64 KiB | 71.5 µs |
-| valid Ristretto decompression | 2.45 µs |
+| valid ristretto255 decompression | 2.45 µs |
 | immediate signature verification | 33.4 µs |
 | 64-signature batch | 1.108 ms |
 | R1CS verification, 64 multipliers | 0.968 ms |

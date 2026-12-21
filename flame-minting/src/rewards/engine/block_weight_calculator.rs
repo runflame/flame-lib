@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 pub use super::block_weight_calculator_error::BlockWeightCalculatorError;
 pub use crate::rewards::model::reward_weight::RewardWeight;
 
-pub type PredicatePair = ([u8; 32], [u8; 32]);
+pub type PredicatePair = ([u8; flamevm::POINT_LEN], [u8; flamevm::POINT_LEN]);
 pub type BlockWeights = BTreeMap<PredicatePair, RewardWeight>;
 
 pub struct BlockWeightCalculator<'a, C: ConsensusStorage> {

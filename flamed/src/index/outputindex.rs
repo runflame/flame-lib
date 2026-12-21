@@ -1,6 +1,6 @@
 //! Contracts by id, by spend, and by predicate, and each predicate's history.
 
-use flamevm::{ContractID, TxID};
+use flamevm::{ContractID, TxID, POINT_LEN};
 
 use super::{Blob, Decoder, Encoder};
 use crate::db::{DbError, Read, Table, Write};
@@ -29,7 +29,7 @@ pub struct OutputRecord {
     /// The transaction that created it.
     pub txid: TxID,
     /// The compressed point of the predicate that locks it.
-    pub predicate: [u8; 32],
+    pub predicate: [u8; POINT_LEN],
     /// The contract itself, as a `CellEnvelope`.
     pub contract: Blob,
     /// The entry right after the contract's `Output` in its log, if that entry is `Data`, byte for byte: the output's
@@ -98,7 +98,7 @@ impl OutputRecord {
             .u64(self.height)
             .u32(self.index)
             .bytes32(&self.txid.0)
-            .bytes32(&self.predicate)
+            .point(&self.predicate)
             .bytes32(&self.contract.0)
             .option(self.note, |e, note| e.bytes32(&note.0))
             .option(self.time, Encoder::u64)
@@ -115,7 +115,7 @@ impl OutputRecord {
                 height: d.u64()?,
                 index: d.u32()?,
                 txid: TxID(d.bytes32()?),
-                predicate: d.bytes32()?,
+                predicate: d.point()?,
                 contract: Blob(d.bytes32()?),
                 note: d.option(|d| d.bytes32().map(Blob))?,
                 time: d.option(Decoder::u64)?,
@@ -158,9 +158,9 @@ impl SpendRecord {
 }
 
 /// `predicate ‖ height ‖ index`.
-fn at(predicate: &[u8; 32], (height, index): Position) -> Vec<u8> {
+fn at(predicate: &[u8; POINT_LEN], (height, index): Position) -> Vec<u8> {
     Encoder::default()
-        .bytes32(predicate)
+        .point(predicate)
         .u64(height)
         .u32(index)
         .done()
@@ -213,7 +213,7 @@ fn put_of_tx(write: &mut impl Write, txid: &TxID, tx: &TxContracts) -> Result<()
 /// The entry for one transaction in one predicate's history, made on its first contract, changed by `change`.
 fn touch(
     write: &mut impl Write,
-    predicate: &[u8; 32],
+    predicate: &[u8; POINT_LEN],
     position: Position,
     txid: TxID,
     change: impl FnOnce(&mut Touch),
@@ -302,7 +302,7 @@ pub fn spend(write: &mut impl Write, id: ContractID, record: SpendRecord) -> Res
 
 /// One entry of [`TOUCHES`].
 fn touch_from(key: &[u8], value: &[u8]) -> Result<Touch, DbError> {
-    let mut d = Decoder(key.get(32..).unwrap_or_default());
+    let mut d = Decoder(key.get(POINT_LEN..).unwrap_or_default());
     let position = (|| Some((d.u64()?, d.u32()?)))()
         .filter(|_| d.0.is_empty())
         .ok_or_else(|| malformed("history key"))?;
@@ -347,7 +347,7 @@ fn collect_touches(
 ///
 /// If the database fails.
 #[cfg(test)]
-pub fn history(read: &impl Read, predicate: &[u8; 32]) -> Result<Vec<Touch>, DbError> {
+pub fn history(read: &impl Read, predicate: &[u8; POINT_LEN]) -> Result<Vec<Touch>, DbError> {
     collect_touches(
         usize::MAX,
         |each| read.scan(TOUCHES, predicate, each),
@@ -363,7 +363,7 @@ pub fn history(read: &impl Read, predicate: &[u8; 32]) -> Result<Vec<Touch>, DbE
 /// If the database fails.
 pub fn history_from(
     read: &impl Read,
-    predicate: &[u8; 32],
+    predicate: &[u8; POINT_LEN],
     older: bool,
     after: Option<Position>,
     count: usize,
@@ -421,7 +421,7 @@ pub fn spend_of(read: &impl Read, id: &ContractID) -> Result<Option<SpendRecord>
 /// # Errors
 ///
 /// If the database fails.
-pub fn under(read: &impl Read, predicate: &[u8; 32]) -> Result<Vec<ContractID>, DbError> {
+pub fn under(read: &impl Read, predicate: &[u8; POINT_LEN]) -> Result<Vec<ContractID>, DbError> {
     let mut ids = Vec::new();
     let mut failed = false;
     read.scan(BY_PREDICATE, predicate, &mut |_, value| {
@@ -495,7 +495,7 @@ mod tests {
             height,
             index,
             txid: TxID([height as u8 * 16 + index as u8; 32]),
-            predicate: [predicate; 32],
+            predicate: [predicate; POINT_LEN],
             contract: Blob([n; 32]),
             note: None,
             time: None,
@@ -520,7 +520,7 @@ mod tests {
         write.commit().expect("commits");
         let read = db.read().expect("a read");
 
-        let whole = history(&read, &[2; 32]).expect("reads");
+        let whole = history(&read, &[2; POINT_LEN]).expect("reads");
         assert_eq!(whole.len(), positions.len());
         let cursors = positions
             .iter()
@@ -543,12 +543,12 @@ mod tests {
                     .cloned()
                     .collect();
                 assert_eq!(
-                    history_from(&read, &[2; 32], true, after, count).expect("reads"),
+                    history_from(&read, &[2; POINT_LEN], true, after, count).expect("reads"),
                     older,
                     "older than {after:?}, {count}"
                 );
                 assert_eq!(
-                    history_from(&read, &[2; 32], false, after, count).expect("reads"),
+                    history_from(&read, &[2; POINT_LEN], false, after, count).expect("reads"),
                     newer,
                     "newer than {after:?}, {count}"
                 );

@@ -27,6 +27,6 @@ getrandom = { version = "0.2", features = ["js"] }
 # The fixture writer for the Node tests: a devnet chain to prove membership
 # against. Dev-only, so no shipped build carries `devnet_genesis`.
 [dev-dependencies]
-curve25519-dalek = "4"
+decaf448 = { workspace = true }
 flamechain = { path = "../flamechain", features = ["devnet"] }
 flamevm = { path = "../flamevm" }

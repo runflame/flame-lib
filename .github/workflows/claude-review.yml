@@ -101,7 +101,7 @@ jobs:
           --disallowedTools "Write,Edit,NotebookEdit,Task,Agent,Skill,WebSearch,WebFetch,ToolSearch,AskUserQuestion,EnterPlanMode,ExitPlanMode,EnterWorktree,ExitWorktree,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,ScheduleWakeup"
         prompt: |
           You are a senior reviewer of flame-lib: a Rust workspace for Flame, a
-          confidential cash network (Ristretto/curve25519-dalek, Merlin
+          confidential cash network (decaf448 from runflame/flame448, Merlin
           transcripts, Bulletproofs, MuSig/Schnorr, a VM and a chain), plus
           wallet bindings shipped to iOS/Android (flamewallet-ffi, UniFFI) and
           JavaScript (flamewallet-wasm). Bugs here lose money, leak keys or

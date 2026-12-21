@@ -2,14 +2,14 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use curve25519_dalek::ristretto::CompressedRistretto;
+use decaf448::decaf::CompressedDecaf;
 use flamekd::{Language, Mnemonic, ReceivingAddress, RecvKey, TrackingAddress, ViewKey};
 use flamepayments::{Account, AccountKey, ReceiveAccount, SpendAccount, ViewAccount};
 use rand::rngs::OsRng;
 use rand::RngCore;
 use zeroize::Zeroizing;
 
-use crate::convert::array32;
+use crate::convert::array;
 use crate::error::FlameError;
 use crate::note::{self, ReceivedNote};
 use crate::transfer::{self, IssueRequest, Transfer, TransferRequest};
@@ -49,7 +49,7 @@ pub struct IssuedAddress {
     /// The receiving address's first half, `f1…` / `t1…`: it names the
     /// predicate alone, as [`predicate_to_tracking_address`] gives it.
     pub tracking_address: String,
-    /// The 32-byte compressed point that locks payments to this address.
+    /// The 56-byte compressed point that locks payments to this address.
     pub predicate: Vec<u8>,
 }
 
@@ -100,14 +100,15 @@ pub fn receiving_address_to_predicate(
 
 /// The tracking address, `f1…` / `t1…`, that names `predicate`: the first
 /// half of the receiving address whose payments it locks. Refuses bytes
-/// that are not 32, or not a valid, non-identity point.
+/// that are not 56, or not a valid, non-identity point.
 #[uniffi::export]
 pub fn predicate_to_tracking_address(
     predicate: Vec<u8>,
     network: Network,
 ) -> Result<String, FlameError> {
-    let address = TrackingAddress::from_bytes(&array32("predicate", &predicate)?)
-        .map_err(|error| FlameError::bytes("predicate", error))?;
+    let address =
+        TrackingAddress::from_bytes(&array::<{ flamevm::POINT_LEN }>("predicate", &predicate)?)
+            .map_err(|error| FlameError::bytes("predicate", error))?;
     Ok(address.to_bech32(network.into()))
 }
 
@@ -339,7 +340,7 @@ impl Wallet {
     /// `predicate`; `None` if none does. The scan re-derives every address
     /// it covers, so `gap` is the caller's cost budget.
     pub fn owns(&self, predicate: Vec<u8>, gap: u32) -> Result<Option<KeyPath>, FlameError> {
-        let point = CompressedRistretto(array32("predicate", &predicate)?);
+        let point = CompressedDecaf(array("predicate", &predicate)?);
         let owner = with_account!(&*self.account(), account => account.owns(&point, gap));
         Ok(owner.map(|(branch, index)| KeyPath { branch, index }))
     }

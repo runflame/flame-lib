@@ -505,7 +505,7 @@ mod tests {
             .iter()
             .any(|cell| cell.id == CellId(child.id()) && cell.data == [9]));
     }
-    use curve25519_dalek::constants::RISTRETTO_BASEPOINT_COMPRESSED;
+    use decaf448::constants::DECAF_BASEPOINT_COMPRESSED;
     use flamevm::{CellBuilder, CellIndex, CellValue, ClearToken, Dict, Message, TxHeader, TxLog};
     use serde_json::json;
 
@@ -535,7 +535,7 @@ mod tests {
         let state_cell = state.to_cell().unwrap();
         let expected_cells = CellIndex::collect(state_cell.clone().into()).unwrap();
         let actor = ActorID::from([0x11; 32]);
-        let predicate = Predicate::opaque(RISTRETTO_BASEPOINT_COMPRESSED);
+        let predicate = Predicate::opaque(DECAF_BASEPOINT_COMPRESSED);
         let entries = vec![
             TxEntry::ActorSave {
                 actor: actor.clone(),
@@ -766,7 +766,7 @@ mod tests {
     #[test]
     fn full_effects_include_payloads_state_and_message_fields() {
         let actor = ActorID::from([0x11; 32]);
-        let point = RISTRETTO_BASEPOINT_COMPRESSED;
+        let point = DECAF_BASEPOINT_COMPRESSED;
         let predicate = Predicate::opaque(point);
         let token = Value::ClearToken(ClearToken::new(Scalar::from(7u64), Scalar::from(8u64)));
         let dict = Value::Dict(Dict::from_values(vec![

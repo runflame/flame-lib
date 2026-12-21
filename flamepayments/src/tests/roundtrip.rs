@@ -44,11 +44,11 @@ fn refresh(chain: &Blockchain, catchup: &Catchup, id: ContractID, proof: Proof) 
 /// The log pays exactly these addresses, in whatever order the builder
 /// sorted its outputs into.
 fn assert_pays(log: &TxLog, expected: &[ReceivingAddress]) {
-    let mut created: Vec<[u8; 32]> = outputs(log)
+    let mut created: Vec<[u8; 56]> = outputs(log)
         .iter()
         .map(|contract| contract.predicate.to_point().to_bytes())
         .collect();
-    let mut expected: Vec<[u8; 32]> = expected
+    let mut expected: Vec<[u8; 56]> = expected
         .iter()
         .map(|address| address.spending_key().compress().to_bytes())
         .collect();

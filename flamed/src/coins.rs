@@ -342,7 +342,7 @@ pub(crate) struct Proven {
     id: ContractID,
     proof: Proof,
     contract: Vec<u8>,
-    predicate: [u8; 32],
+    predicate: [u8; flamevm::POINT_LEN],
     /// Where it came from; none for a coin of genesis.
     made: Option<Made>,
 }

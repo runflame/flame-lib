@@ -6,7 +6,7 @@ use crate::store::{NetworkName, Secret, WalletFile};
 const FLM: u64 = flamechain::SPARKS_PER_FLAME;
 
 fn other() -> Flavor {
-    Flavor([7; 32])
+    Flavor([7; 56])
 }
 
 #[test]
@@ -37,11 +37,11 @@ fn other_flavors_are_whole_units() {
 fn a_flavor_reads_as_flm_or_hex() {
     assert_eq!("FLM".parse::<Flavor>().unwrap(), Flavor::flame());
     assert_eq!("flm".parse::<Flavor>().unwrap(), Flavor::flame());
-    let hex = "07".repeat(32);
+    let hex = "07".repeat(56);
     assert_eq!(hex.parse::<Flavor>().unwrap(), other());
     assert!("07".parse::<Flavor>().is_err());
     // Scalar::ONE, little-endian, as Safely spells it too.
-    assert_eq!(Flavor::flame().to_hex(), format!("01{}", "00".repeat(31)));
+    assert_eq!(Flavor::flame().to_hex(), format!("01{}", "00".repeat(55)));
     assert_eq!(Flavor::flame().to_string(), "FLM");
     assert_eq!(other().to_string(), hex);
 }

@@ -92,7 +92,7 @@ enum Command {
         /// change there; by default any coin, change to `1/0`.
         #[arg(long)]
         from: Option<DerivationPath>,
-        /// `FLM`, or a flavor's 64 hex digits.
+        /// `FLM`, or a flavor's 112 hex digits.
         #[arg(long, default_value = "FLM")]
         flavor: Flavor,
         #[arg(long, default_value = "")]

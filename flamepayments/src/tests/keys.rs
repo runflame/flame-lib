@@ -1,7 +1,7 @@
 //! Accounts: the public half of every key, address discovery, and one
 //! pinned vector so a change to the derivation path cannot pass silently.
 
-use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
+use decaf448::constants::DECAF_BASEPOINT_TABLE;
 use flamekd::{util, Network, HARDENED};
 
 use crate::keys::{KeyError, ReceiveAccount, SpendAccount, ViewAccount};
@@ -31,7 +31,7 @@ fn a_predicate_is_the_public_half_of_its_spending_key() {
                 .predicate_at(branch, n)
                 .expect("predicate")
                 .to_point(),
-            (RISTRETTO_BASEPOINT_TABLE * &secret).compress(),
+            (DECAF_BASEPOINT_TABLE * &secret).compress(),
             "predicate at {branch}/{n}"
         );
     }
@@ -46,12 +46,12 @@ fn an_address_carries_the_same_keys_as_the_account_derives() {
         let viewing = account.viewing_key_at(branch, n).expect("viewing key");
         assert_eq!(
             address.spending_key().compress(),
-            (RISTRETTO_BASEPOINT_TABLE * &spending).compress(),
+            (DECAF_BASEPOINT_TABLE * &spending).compress(),
             "S at {branch}/{n}"
         );
         assert_eq!(
             address.viewing_key().compress(),
-            (RISTRETTO_BASEPOINT_TABLE * &viewing).compress(),
+            (DECAF_BASEPOINT_TABLE * &viewing).compress(),
             "V at {branch}/{n}"
         );
     }
@@ -269,10 +269,10 @@ fn pinned_testnet_address() {
 
     assert_eq!(
         address.to_bech32(Network::Testnet),
-        "t15qsfa4dqsckg4talyc7h5xu26psmyaklrmn3d2ne9dzmkm6aqfvq9r7dndi1p30lfx38wflyc5dc76lm4cnfa9c02lrgwen95zvhucvjnrkgusqsf3jfen"
+        "t1lf0mcscr4h8cl6xtd2luyvhuhfl6pdxsmmusrj4dq2ae7aeysx2fjxq7jt5py73p97wf5qvaep8jexpvzt2fks7q2y5nxvqmi12jsvat9q6dcsdtkykdxf3v0dk2lw97axz47kffyy0nwk3nhw3wttjyzahzk9mrt47ee2hlrna62muxy4x08ah526wyeh3crn"
     );
     assert_eq!(
         hex::encode(address.to_bytes()),
-        "a0209ed5a0862c8aafbf263d7a1b8ad061b276df1ee716aa792b45bb6f5d02580c5ff49a27727e4c51b8f6bfbae269e970f57c6876665a0997e619298ec8e401"
+        "fa5fbc4303adcf8fe8cb6abfc232fcba7fa0b4d0def901caad02bb9f7724819499181e92e8127a212f9c9a019dc84f2c982c12d49b43c05154a0ceaca0d37106aec4b34c98b1edb2bee2fba6157d64a4847cdd68ceee8b96b9105db8ac5d8d75f672abfc73ee95be189533cfdbd15a71"
     );
 }

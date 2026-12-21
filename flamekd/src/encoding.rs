@@ -5,8 +5,8 @@ use crate::Error;
 
 fn payload_len(hrp: &str) -> Option<usize> {
     match hrp {
-        "spend" | "view" | "recv" | "testspend" | "testview" | "testrecv" => Some(96),
-        "f" | "t" | "e" | "i" => Some(32),
+        "spend" | "view" | "recv" | "testspend" | "testview" | "testrecv" => Some(168),
+        "f" | "t" | "e" | "i" => Some(56),
         _ => None,
     }
 }
@@ -34,7 +34,7 @@ pub(crate) fn encode(hrp: &str, bytes: &[u8]) -> String {
 
 pub(crate) fn decode<const N: usize>(hrp: &str, text: &str) -> Result<[u8; N], Error> {
     let expected_len = payload_len(hrp).ok_or(Error::InvalidEncoding)?;
-    if text.len() > 170 {
+    if text.len() > 285 {
         return Err(Error::InvalidLength);
     }
     let checked = CheckedHrpstring::new::<Bech32m>(text).map_err(|_| Error::InvalidEncoding)?;
@@ -74,37 +74,40 @@ mod tests {
 
     #[test]
     fn exact_lengths_and_case_rules() {
-        round_trip::<96>("spend", 166);
-        round_trip::<96>("view", 165);
-        round_trip::<96>("recv", 165);
-        round_trip::<32>("f", 60);
-        round_trip::<32>("e", 60);
-        round_trip::<96>("testspend", 170);
-        round_trip::<96>("testview", 169);
-        round_trip::<96>("testrecv", 169);
-        round_trip::<32>("t", 60);
-        round_trip::<32>("i", 60);
+        round_trip::<168>("spend", 281);
+        round_trip::<168>("view", 280);
+        round_trip::<168>("recv", 280);
+        round_trip::<56>("f", 98);
+        round_trip::<56>("e", 98);
+        round_trip::<168>("testspend", 285);
+        round_trip::<168>("testview", 284);
+        round_trip::<168>("testrecv", 284);
+        round_trip::<56>("t", 98);
+        round_trip::<56>("i", 98);
     }
 
     #[test]
     fn rejects_wrong_formats_and_lengths() {
-        let spend = encode("spend", &[0x42; 96]);
-        assert_eq!(decode::<96>("view", &spend), Err(Error::InvalidEncoding));
-        assert_eq!(decode::<96>("other", &spend), Err(Error::InvalidEncoding));
-        assert_eq!(decode::<32>("spend", &spend), Err(Error::InvalidLength));
-        let unknown = bech32::encode::<Bech32m>(Hrp::parse("other").unwrap(), &[0; 96]).unwrap();
-        assert_eq!(decode::<96>("spend", &unknown), Err(Error::InvalidEncoding));
-        for length in [0, 31, 33, 100] {
+        let spend = encode("spend", &[0x42; 168]);
+        assert_eq!(decode::<168>("view", &spend), Err(Error::InvalidEncoding));
+        assert_eq!(decode::<168>("other", &spend), Err(Error::InvalidEncoding));
+        assert_eq!(decode::<56>("spend", &spend), Err(Error::InvalidLength));
+        let unknown = bech32::encode::<Bech32m>(Hrp::parse("other").unwrap(), &[0; 168]).unwrap();
+        assert_eq!(
+            decode::<168>("spend", &unknown),
+            Err(Error::InvalidEncoding)
+        );
+        for length in [0, 55, 57, 100] {
             let wrong =
                 bech32::encode::<Bech32m>(Hrp::parse("f").unwrap(), &vec![0; length]).unwrap();
-            assert_eq!(decode::<32>("f", &wrong), Err(Error::InvalidLength));
+            assert_eq!(decode::<56>("f", &wrong), Err(Error::InvalidLength));
         }
         for malformed in ["", "f", "f1", "f1!", " f1qqqqqq", "f1qqqqqq\n"] {
-            assert_eq!(decode::<32>("f", malformed), Err(Error::InvalidEncoding));
+            assert_eq!(decode::<56>("f", malformed), Err(Error::InvalidEncoding));
         }
-        let wrong_checksum = bech32::encode::<Bech32>(Hrp::parse("f").unwrap(), &[0; 32]).unwrap();
+        let wrong_checksum = bech32::encode::<Bech32>(Hrp::parse("f").unwrap(), &[0; 56]).unwrap();
         assert_eq!(
-            decode::<32>("f", &wrong_checksum),
+            decode::<56>("f", &wrong_checksum),
             Err(Error::InvalidEncoding)
         );
     }
@@ -119,19 +122,19 @@ mod tests {
                 .chars()
                 .collect()
         };
-        let mut symbols = [Fe32::Q; 52];
-        symbols[51] = Fe32::P; // Nonzero padding after 32 bytes.
+        let mut symbols = [Fe32::Q; 90];
+        symbols[89] = Fe32::P; // Nonzero padding after 56 bytes.
         let nonzero = encode_symbols("f", &symbols);
         assert!(CheckedHrpstring::new::<Bech32m>(&nonzero).is_ok());
-        assert_eq!(decode::<32>("f", &nonzero), Err(Error::InvalidEncoding));
-        let excess = encode_symbols("recv", &[Fe32::Q; 155]); // Seven padding bits after 96 bytes.
+        assert_eq!(decode::<56>("f", &nonzero), Err(Error::InvalidEncoding));
+        let excess = encode_symbols("recv", &[Fe32::Q; 270]); // Six padding bits after 168 bytes.
         assert!(CheckedHrpstring::new::<Bech32m>(&excess).is_ok());
-        assert_eq!(decode::<96>("recv", &excess), Err(Error::InvalidEncoding));
+        assert_eq!(decode::<168>("recv", &excess), Err(Error::InvalidEncoding));
     }
 
     #[test]
     fn rejects_single_symbol_changes_throughout_longest_encoding() {
-        let text = encode("testspend", &[0x42; 96]);
+        let text = encode("testspend", &[0x42; 168]);
         for position in 10..text.len() {
             let mut changed = text.clone().into_bytes();
             changed[position] = if changed[position] == b'q' {
@@ -140,7 +143,7 @@ mod tests {
                 b'q'
             };
             assert_eq!(
-                decode::<96>("testspend", std::str::from_utf8(&changed).unwrap()),
+                decode::<168>("testspend", std::str::from_utf8(&changed).unwrap()),
                 Err(Error::InvalidEncoding)
             );
         }

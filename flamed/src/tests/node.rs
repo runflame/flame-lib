@@ -4,7 +4,7 @@
 //! asks, with every transaction built by `flamepayments` and every opening
 //! read from a note the node returned.
 
-use curve25519_dalek::ristretto::CompressedRistretto;
+use decaf448::decaf::CompressedDecaf;
 use flamechain::mempool::MempoolError;
 use flamechain::utreexo::UtreexoError;
 use flamechain::Blockchain;
@@ -19,7 +19,7 @@ use crate::config::{ChainParamsFile, GenesisFile};
 use crate::node::{Node, NodeError, TxStatus};
 
 /// The predicate points of a list of an account's addresses.
-fn predicates<K: AccountKey>(account: &Account<K>, addresses: &[(u32, u32)]) -> Vec<[u8; 32]> {
+fn predicates<K: AccountKey>(account: &Account<K>, addresses: &[(u32, u32)]) -> Vec<[u8; 56]> {
     addresses
         .iter()
         .map(|(branch, n)| {
@@ -304,7 +304,7 @@ fn a_genesis_that_lies_about_money_is_refused() {
     assert_ne!(foreign_flavor, FLAME_FLAVOR);
     let record = &genesis.contracts[0];
     let foreign = Contract::new(
-        Predicate::opaque(CompressedRistretto(record.predicate.0)),
+        Predicate::opaque(CompressedDecaf(record.predicate.0)),
         Anchor(record.anchor),
         Value::ClearToken(ClearToken::new(
             Scalar::from(record.qty_sparks),
@@ -372,7 +372,7 @@ fn the_shipped_devnet_has_the_documented_genesis_hash() {
     let genesis = crate::genesis::derive(&shipped).expect("derive the shipped genesis");
     assert_eq!(
         hex::encode(genesis.genesis_hash.0),
-        "563be4e6c7091c4b559dba0fc2b9ff7848470841843e9fd623f3f0447d7c6eb3",
+        "bc4c8866b32c58b8aa9e6893c20855729297d13227e11a1258d5ba80a394352c",
         "update flamed.md's recorded session along with this value"
     );
     let ids: Vec<_> = genesis
@@ -383,11 +383,11 @@ fn the_shipped_devnet_has_the_documented_genesis_hash() {
     let (mut chain, _) = Blockchain::devnet_genesis(genesis.chain.params(), &ids).unwrap();
     assert_eq!(
         hex::encode(chain.state_commitment().contracts.0),
-        "fa4a1dead03dc3e237197e323896949abb911fba062fefb0dc48dd46184d3979",
+        "dcd7eb546be75e9a9aab2d7171ecd1d78e3fc502a543b498445e17e4e396eb77",
     );
     assert_eq!(
         hex::encode(ids[0]),
-        "373dbd58201b17f6fb216ed0a0228e1695927a8d8e449cda66941fbfd37cea3c",
+        "435598b647e8d8a13ae31d69f2aad4cec470ae41e168f28b530d025466d35768",
     );
     // A live node stamps its clock; at time 0 block 1 is a fixed vector.
     let block = chain
@@ -400,7 +400,7 @@ fn the_shipped_devnet_has_the_documented_genesis_hash() {
         .unwrap();
     assert_eq!(
         hex::encode(block.header.id().into_bytes()),
-        "a0db57181e30664bb5f4d100900e2602365bbd0bfb043955b9215b5e1d14c2a0",
+        "086292652e7614ee569e3f5f777455a69dbf76c6e34784f6fc3c6c3205ea02d2",
     );
 }
 

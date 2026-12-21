@@ -17,7 +17,7 @@ fn reward(flame: u64, access: u64, amount: u64) -> PendingReward {
     }
 }
 
-fn contents(rewards: &[PendingReward]) -> Vec<([u8; 32], [u8; 32], u64)> {
+fn contents(rewards: &[PendingReward]) -> Vec<([u8; 56], [u8; 56], u64)> {
     rewards
         .iter()
         .map(|reward| {

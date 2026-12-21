@@ -21,22 +21,22 @@ use std::sync::{Arc, Mutex};
 use flamechain::base::{ActorBase, BaseError, ExpiryBucket};
 use flamechain::utreexo::{Proof, UtreexoError};
 use flamechain::{
-    Block, BlockHash, BlockTx, Blockchain, ChainError, ChainParams, Checkpoint, ContractLeaf,
-    ExecutionKind, Mempool, MempoolError, MempoolPolicy, RebaseReport, utreexo_hasher,
+    utreexo_hasher, Block, BlockHash, BlockTx, Blockchain, ChainError, ChainParams, Checkpoint,
+    ContractLeaf, ExecutionKind, Mempool, MempoolError, MempoolPolicy, RebaseReport,
 };
 use flamed_rpc::{
     ActorCode, ActorId, ActorQueryResult, ActorResult, ActorStateEnvelope, BlockHeader, BlockId,
     BlockResult, BlockSummary, BlockTxEnvelope, BlocksResult, ContractEnvelope, ContractId,
-    Counterparty, ExecutionData, HistoryContract, HistoryEntry, HistoryResult,
-    MAX_HISTORY_ADDRESSES, MAX_PAGE_SIZE, MAX_QUERY_BYTES, MAX_QUERY_GAS, NoteEnvelope,
+    Counterparty, ExecutionData, HistoryContract, HistoryEntry, HistoryResult, NoteEnvelope,
     PendingTransaction, PendingTransactionsResult, PredicatePoint, ProofBytes, ScanEntry, SpentAt,
     StateCommitment, TipResult, TransactionResult, TransactionSummary, TransactionsResult, TxId,
-    UnspentEntry, UnspentResult, ValueEnvelope,
+    UnspentEntry, UnspentResult, ValueEnvelope, MAX_HISTORY_ADDRESSES, MAX_PAGE_SIZE,
+    MAX_QUERY_BYTES, MAX_QUERY_GAS,
 };
 use flamekd::{Network, ReceivingAddress, TrackingAddress};
 use flamevm::{
     ActorID, Cell, CellDecode, CellEncode, CellEnvelope, CellError, CellID, CellReader, ContractID,
-    Predicate, TxEntry, TxID, VMError, Value,
+    Predicate, TxEntry, TxID, VMError, Value, POINT_LEN,
 };
 
 use crate::cells::{contract_bytes, contract_from_bytes, log_bytes, proof_bytes};
@@ -46,9 +46,9 @@ use crate::db::{Database, DbError, Read, Redb, Table, Write};
 use crate::genesis::{self, GenesisError};
 use crate::history::{self, Cursor, Direction, END_OF_BLOCK};
 use crate::index::{
-    Blob, Origin, OutputRecord, Position, SpendRecord, Touch, TxRecord, outputindex, txindex,
+    outputindex, txindex, Blob, Origin, OutputRecord, Position, SpendRecord, Touch, TxRecord,
 };
-use crate::indexer::{CoreError, CoreIndexer, MockIndexer, unix_now};
+use crate::indexer::{unix_now, CoreError, CoreIndexer, MockIndexer};
 use crate::inspect;
 use crate::store::{BlockStore, StoreError};
 use crate::utxos::UtxoSet;
@@ -662,11 +662,11 @@ impl Node {
     /// predicates, in height order, each with the note that followed it.
     pub fn scan(
         &self,
-        predicates: &[[u8; 32]],
+        predicates: &[[u8; POINT_LEN]],
         since_height: u64,
     ) -> Result<Vec<ScanEntry>, NodeError> {
         let read = self.db.read()?;
-        let unique: BTreeSet<[u8; 32]> = predicates.iter().copied().collect();
+        let unique: BTreeSet<[u8; POINT_LEN]> = predicates.iter().copied().collect();
         let mut hits = Vec::new();
         for predicate in unique {
             for id in outputindex::under(&read, &predicate)? {
@@ -797,7 +797,7 @@ impl Node {
             .iter()
             .map(|address| address_predicate(address, self.network))
             .collect::<Result<Vec<_>, _>>()?;
-        let predicates: BTreeSet<[u8; 32]> = listed.iter().copied().collect();
+        let predicates: BTreeSet<[u8; POINT_LEN]> = listed.iter().copied().collect();
         let set = history::address_set(&predicates);
         let read = self.db.read()?;
         let cursor = cursor
@@ -916,11 +916,11 @@ impl Node {
         &self,
         read: &impl Read,
         touch: &Touch,
-        predicates: &BTreeSet<[u8; 32]>,
+        predicates: &BTreeSet<[u8; POINT_LEN]>,
     ) -> Result<HistoryEntry, NodeError> {
         let record = txindex::get(read, &touch.txid)?;
         let tx = outputindex::of_tx(read, &touch.txid)?.unwrap_or_default();
-        let predicates_of = |ids: &[ContractID]| -> Result<Vec<[u8; 32]>, NodeError> {
+        let predicates_of = |ids: &[ContractID]| -> Result<Vec<[u8; POINT_LEN]>, NodeError> {
             let mut found = Vec::new();
             for id in ids {
                 found.extend(outputindex::get(read, id)?.map(|output| output.predicate));
@@ -950,10 +950,10 @@ impl Node {
     /// in the order first seen, with their tracking addresses.
     fn counterparties(
         &self,
-        seen: impl IntoIterator<Item = [u8; 32]>,
-        predicates: &BTreeSet<[u8; 32]>,
+        seen: impl IntoIterator<Item = [u8; POINT_LEN]>,
+        predicates: &BTreeSet<[u8; POINT_LEN]>,
     ) -> Vec<Counterparty> {
-        let mut others: Vec<[u8; 32]> = Vec::new();
+        let mut others: Vec<[u8; POINT_LEN]> = Vec::new();
         for predicate in seen {
             if !predicates.contains(&predicate) && !others.contains(&predicate) {
                 others.push(predicate);
@@ -1006,7 +1006,7 @@ impl Node {
     fn pending_history(
         &self,
         read: &impl Read,
-        predicates: &BTreeSet<[u8; 32]>,
+        predicates: &BTreeSet<[u8; POINT_LEN]>,
     ) -> Result<(Vec<HistoryEntry>, bool), NodeError> {
         let mut created_here = BTreeMap::new();
         let mut pool_predicates = BTreeMap::new();
@@ -1492,7 +1492,7 @@ impl Node {
 
 /// The predicate payments to a receiving or tracking address are locked
 /// by: `Predicate::opaque(S)`, the rule `flamepayments` builds outputs with.
-fn address_predicate(text: &str, network: Network) -> Result<[u8; 32], NodeError> {
+fn address_predicate(text: &str, network: Network) -> Result<[u8; POINT_LEN], NodeError> {
     predicate_of(text, network).map_err(|error| {
         // `flamekd` reports a foreign network as a bad encoding; an address
         // that decodes for the other network is well formed, just not ours.
@@ -1511,7 +1511,7 @@ fn address_predicate(text: &str, network: Network) -> Result<[u8; 32], NodeError
 }
 
 /// [`address_predicate`] for one network, with `flamekd`'s own error.
-fn predicate_of(text: &str, network: Network) -> Result<[u8; 32], flamekd::Error> {
+fn predicate_of(text: &str, network: Network) -> Result<[u8; POINT_LEN], flamekd::Error> {
     // A receiving address is a tracking address with an encryption key
     // appended, so length alone says which one was meant, and the error
     // names the right one.
@@ -1524,7 +1524,7 @@ fn predicate_of(text: &str, network: Network) -> Result<[u8; 32], flamekd::Error
 }
 
 /// The length of a tracking address on either network.
-const TRACKING_ADDRESS_CHARS: usize = 60;
+const TRACKING_ADDRESS_CHARS: usize = 98;
 
 /// An output's note: the entry right after it in its log, when that entry
 /// is `Data`, byte for byte.
@@ -2134,7 +2134,7 @@ enum UtxoEffect {
     Input(ContractID),
     Output {
         id: ContractID,
-        predicate: [u8; 32],
+        predicate: [u8; POINT_LEN],
         contract: Vec<u8>,
         note: Option<Vec<u8>>,
     },

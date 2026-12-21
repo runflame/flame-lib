@@ -2230,7 +2230,7 @@ mod tests {
         let protocol = graph.cells.get(&root.refs()[1].id()).unwrap();
         assert_eq!(
             protocol.payload(),
-            [&1u64.to_le_bytes()[..], &35u64.to_le_bytes()[..]].concat()
+            [&1u64.to_le_bytes()[..], &59u64.to_le_bytes()[..]].concat()
         );
         assert_eq!(protocol.refs().len(), 1);
         let leases = graph.cells.get(&protocol.refs()[0].id()).unwrap();
@@ -2624,7 +2624,12 @@ mod tests {
 
     #[test]
     fn leases_coalesce_expire_and_freeze_at_exact_heights() {
-        let params = small_params();
+        // Units of 256 bytes: one unit has to hold the actor alone, a 56-byte
+        // scalar state included.
+        let params = StorageParams {
+            unit_bytes: 256,
+            ..small_params()
+        };
         let state = Value::Scalar(Scalar::from(7u64));
         let mut store = ActorStore::new(params).unwrap();
         store
@@ -2653,7 +2658,7 @@ mod tests {
             BTreeMap::from([(2, 3)])
         );
         assert_eq!(store.actor_usage(&actor()).unwrap(), base_usage + 2);
-        assert_eq!(store.actor_capacity(&actor(), 1).unwrap(), 384);
+        assert_eq!(store.actor_capacity(&actor(), 1).unwrap(), 768);
         assert_eq!(store.actor_capacity(&actor(), 2).unwrap(), 0);
 
         let third = store
@@ -2669,7 +2674,7 @@ mod tests {
             BTreeMap::from([(2, 3), (3, 1)])
         );
         assert_eq!(store.actor_usage(&actor()).unwrap(), base_usage + 4);
-        assert_eq!(store.actor_capacity(&actor(), 2).unwrap(), 128);
+        assert_eq!(store.actor_capacity(&actor(), 2).unwrap(), 256);
 
         store.begin_block(1).unwrap();
         store.begin_block(2).unwrap();
@@ -2678,7 +2683,7 @@ mod tests {
             store.actors[&actor().to_hash()].leases,
             BTreeMap::from([(3, 1)])
         );
-        assert_eq!(store.actor_capacity(&actor(), 2).unwrap(), 128);
+        assert_eq!(store.actor_capacity(&actor(), 2).unwrap(), 256);
         store.assert_supply(2).unwrap();
 
         store.begin_block(3).unwrap();

@@ -2,8 +2,8 @@
 //! Commitments, Variables, Expressions and Constraints.
 
 use bulletproofs::{r1cs, r1cs::ConstraintSystem, PedersenGens};
-use curve25519_dalek::ristretto::CompressedRistretto;
-use curve25519_dalek::scalar::Scalar as DalekScalar;
+use decaf448::decaf::CompressedDecaf;
+use decaf448::scalar::Scalar as DalekScalar;
 use std::iter::FromIterator;
 use std::ops::{Add, Neg};
 use subtle::{ConditionallySelectable, ConstantTimeEq};
@@ -81,8 +81,8 @@ pub enum SecretConstraint {
 /// Commitment is a representation of an _open_ or _closed_ Pedersen commitment.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Commitment {
-    /// Hides a secret value and its blinding factor in the Ristretto point.
-    Closed(CompressedRistretto),
+    /// Hides a secret value and its blinding factor in the decaf448 point.
+    Closed(CompressedDecaf),
 
     /// Contains the secret value and its blinding factor for the use in the prover's VM.
     Open(Box<CommitmentWitness>),
@@ -283,7 +283,7 @@ impl SecretConstraint {
 
 impl Commitment {
     /// Converts a Commitment to a compressed point.
-    pub fn to_point(&self) -> CompressedRistretto {
+    pub fn to_point(&self) -> CompressedDecaf {
         match self {
             Commitment::Closed(x) => *x,
             Commitment::Open(w) => w.to_point(),
@@ -332,7 +332,7 @@ impl Commitment {
 }
 
 impl CommitmentWitness {
-    fn to_point(&self) -> CompressedRistretto {
+    fn to_point(&self) -> CompressedDecaf {
         let gens = PedersenGens::default();
         gens.commit(self.value.into(), self.blinding).compress()
     }
@@ -466,14 +466,14 @@ impl From<CommitmentWitness> for Commitment {
     }
 }
 
-impl From<CompressedRistretto> for Commitment {
-    fn from(x: CompressedRistretto) -> Self {
+impl From<CompressedDecaf> for Commitment {
+    fn from(x: CompressedDecaf) -> Self {
         Commitment::Closed(x)
     }
 }
 
-impl From<Commitment> for CompressedRistretto {
-    fn from(commitment: Commitment) -> CompressedRistretto {
+impl From<Commitment> for CompressedDecaf {
+    fn from(commitment: Commitment) -> CompressedDecaf {
         commitment.to_point()
     }
 }

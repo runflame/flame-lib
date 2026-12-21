@@ -89,7 +89,7 @@ impl fmt::Display for Cursor {
 /// A short fingerprint of a set of predicates, so a cursor asked with
 /// other addresses than it was made for is refused instead of answered
 /// with a page of some other history. Order and repeats do not matter.
-pub fn address_set(predicates: &BTreeSet<[u8; 32]>) -> [u8; 8] {
+pub fn address_set(predicates: &BTreeSet<[u8; flamevm::POINT_LEN]>) -> [u8; 8] {
     let mut digest = Sha256::new();
     digest.update(b"flamed.history.addresses");
     for predicate in predicates {
@@ -217,8 +217,8 @@ mod tests {
 
     #[test]
     fn the_address_set_ignores_order_and_repeats() {
-        let a = [1u8; 32];
-        let b = [2u8; 32];
+        let a = [1u8; 56];
+        let b = [2u8; 56];
         let ab: BTreeSet<_> = [a, b].into();
         let ba: BTreeSet<_> = [b, a, b].into();
         assert_eq!(address_set(&ab), address_set(&ba));

@@ -219,7 +219,8 @@ impl FlamedApiServer for FlamedRpc {
     ) -> RpcResult<ScanResult> {
         check_limit(MAX_SCAN_PREDICATES, predicates.len())?;
         self.with_node(move |node| {
-            let raw: Vec<[u8; 32]> = predicates.iter().map(|point| point.0).collect();
+            let raw: Vec<[u8; flamevm::POINT_LEN]> =
+                predicates.iter().map(|point| point.0).collect();
             Ok(ScanResult {
                 tip_height: node.tip().height,
                 outputs: node.scan(&raw, since_height)?,

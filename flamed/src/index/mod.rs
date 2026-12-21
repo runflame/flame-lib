@@ -67,6 +67,12 @@ impl Encoder {
         self
     }
 
+    /// A compressed point: a predicate.
+    pub(crate) fn point(mut self, value: &[u8; flamevm::POINT_LEN]) -> Self {
+        self.0.extend_from_slice(value);
+        self
+    }
+
     /// Bytes of any length, after it.
     pub(crate) fn sized(self, value: &[u8]) -> Self {
         let mut this = self.u32(u32::try_from(value.len()).expect("a record part under 4 GiB"));
@@ -124,6 +130,10 @@ impl<'a> Decoder<'a> {
 
     pub(crate) fn bytes32(&mut self) -> Option<[u8; 32]> {
         self.take(32)?.try_into().ok()
+    }
+
+    pub(crate) fn point(&mut self) -> Option<[u8; flamevm::POINT_LEN]> {
+        self.take(flamevm::POINT_LEN)?.try_into().ok()
     }
 
     pub(crate) fn sized(&mut self) -> Option<&'a [u8]> {

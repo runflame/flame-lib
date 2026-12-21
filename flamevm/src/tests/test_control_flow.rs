@@ -26,7 +26,7 @@ fn verify_zero_fails() {
 fn verify_requires_int() {
     // pushpoint, verify — top is Point not Scalar.
     let script = ScriptBuilder::new()
-        .push_point([0u8; 32])
+        .push_point([0u8; 56])
         .verify()
         .to_bytecode();
     let mut vm = vm_with_script(script);
@@ -445,7 +445,7 @@ fn return_transfers_values_to_parent() {
     let child_script = ScriptBuilder::new().push_int(7u64).return_().to_bytecode();
     let parent_frame = CallFrame::new(Vec::new(), CallKind::ExternalRoot, 500).with_readwrite(true);
     let child_kind = CallKind::ContractOpen {
-        predicate: Predicate::opaque(CompressedRistretto([0u8; 32])),
+        predicate: Predicate::opaque(CompressedDecaf([0u8; 56])),
         external_context: true,
         caller_id: None,
     };

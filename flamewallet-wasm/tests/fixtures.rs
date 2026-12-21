@@ -13,7 +13,7 @@
 
 use std::fmt::Write as _;
 
-use curve25519_dalek::ristretto::CompressedRistretto;
+use decaf448::decaf::CompressedDecaf;
 use flamechain::codec::{contract_bytes, proof_bytes};
 use flamechain::utreexo::{Catchup, Proof};
 use flamechain::{utreexo_hasher, BlockTx, Blockchain, ChainParams, ContractLeaf};
@@ -128,8 +128,8 @@ fn write_fixtures() {
     let bob_at = bob.address(receiving(0)).expect("address");
 
     let allocation = Contract::new(
-        Predicate::opaque(CompressedRistretto(
-            alice_at.predicate.clone().try_into().expect("32 bytes"),
+        Predicate::opaque(CompressedDecaf(
+            alice_at.predicate.clone().try_into().expect("56 bytes"),
         )),
         Anchor([0x07; 32]),
         Value::ClearToken(ClearToken::new(Scalar::from(ALLOCATION), FLAME_FLAVOR)),

@@ -313,7 +313,7 @@ fn public_transform_execution_has_identical_prover_and_verifier_gas() {
     let gas = unsigned.metrics().gas_used;
     let tx = unsigned.without_signature().unwrap();
     let decoded =
-        crate::ExternalTx::from_bytes_bounded(&tx.to_bytes().unwrap(), 1, 4095, 2497).unwrap();
+        crate::ExternalTx::from_bytes_bounded(&tx.to_bytes().unwrap(), 1, 4095, 3921).unwrap();
     assert_eq!(
         decoded
             .verify_with_metrics(crate::Limits { gas: 1_000_000 })

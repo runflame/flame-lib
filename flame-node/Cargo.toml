@@ -15,13 +15,13 @@ deflagation = { path = "../../deflagation" }
 deflagation-bft = { path = "../../deflagation/bft" }
 deflagation-noise = { path = "../../deflagation/noise" }
 deflagation-quic = { path = "../../deflagation/quic" }
-decaf448 = { path = "../../flame448/decaf448" }
+decaf448 = { workspace = true }
 flame-btc = { path = "../flame-btc", optional = true }
 flamechain = { path = "../flamechain" }
 flamed = { path = "../flamed", features = ["devnet"] }
 flamevm = { path = "../flamevm" }
 rand = { version = "0.10.4", default-features = false, features = ["std_rng", "sys_rng"] }
-starsig = { path = "../../flame448/starsig" }
+starsig = { workspace = true }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "net", "sync", "time"] }
 tokio-util = "0.7"
 

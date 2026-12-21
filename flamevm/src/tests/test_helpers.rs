@@ -8,7 +8,7 @@
 
 // Tests are a descendant of `vm`, so `super::super::*` also
 // pulls in everything vm.rs imports privately
-// (CompressedRistretto, DalekScalar, Transcript, Contract, Commitment,
+// (CompressedDecaf, DalekScalar, Transcript, Contract, Commitment,
 // etc.). Don't re-import any of those below or you'll get
 // "defined multiple times".
 pub use super::super::*;
@@ -25,7 +25,7 @@ pub use cells::{
     Cell, CellBuilder, CellDecode, CellEncode, CellEnvelope, CellError, CellIndex, CellRef,
     CellSlice,
 };
-pub use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
+pub use decaf448::constants::DECAF_BASEPOINT_TABLE;
 pub use std::sync::Arc;
 
 /// Public and prover-only witnesses travel with the test program, just as in a
@@ -446,7 +446,7 @@ pub(crate) fn dispatch_code(arms: &[(u64, Vec<u8>)]) -> Vec<u8> {
                 // A skipped/repeated handler cannot consume a positional program ref.
                 p = p.builder();
                 for chunk in bytes.payload().unwrap().chunks(31) {
-                    let mut scalar = [0; 32];
+                    let mut scalar = [0; 56];
                     scalar[..chunk.len()].copy_from_slice(chunk);
                     p = p
                         .push_int(Scalar::from_bytes(scalar).unwrap())
@@ -503,7 +503,7 @@ pub(crate) fn vm_with_nested_child_script(script: Vec<u8>) -> VM {
     let mut parent = CallFrame::new(Vec::new(), CallKind::ExternalRoot, 500).with_readwrite(true);
     parent.snap_failure_values = vec![Value::Scalar(Scalar::ZERO)];
     let child_kind = CallKind::ContractOpen {
-        predicate: Predicate::opaque(CompressedRistretto([0u8; 32])),
+        predicate: Predicate::opaque(CompressedDecaf([0u8; 56])),
         external_context: true,
         caller_id: None,
     };
@@ -579,7 +579,7 @@ pub(crate) fn build_predicate_with_program(
     internal_secret: u64,
 ) -> (PredicateTree, TaprootOpening) {
     let secret = DalekScalar::from(internal_secret);
-    let x_point = RISTRETTO_BASEPOINT_TABLE * &secret;
+    let x_point = DECAF_BASEPOINT_TABLE * &secret;
     let internal_key = x_point.compress();
     let tree = PredicateTree::new(
         Some(internal_key),
@@ -599,7 +599,7 @@ pub(crate) fn build_multi_leaf_predicate(
     internal_secret: u64,
 ) -> (PredicateTree, TaprootOpening) {
     let secret = DalekScalar::from(internal_secret);
-    let x_point = RISTRETTO_BASEPOINT_TABLE * &secret;
+    let x_point = DECAF_BASEPOINT_TABLE * &secret;
     let internal_key = x_point.compress();
     let tree = PredicateTree::new(Some(internal_key), programs, TEST_BLINDING_KEY).unwrap();
     let cp = test_taproot_proof(&tree, program_index).unwrap();
@@ -663,7 +663,7 @@ pub(crate) fn decode_envelope<T: CellDecode>(bytes: &[u8]) -> Result<T, CellErro
 /// two-item portable payload. Used by both the round-trip and the
 /// `input` opcode tests.
 pub(crate) fn fixture_contract() -> Contract {
-    let predicate = Predicate::opaque(CompressedRistretto([0xaa; 32]));
+    let predicate = Predicate::opaque(CompressedDecaf([0xaa; 56]));
     let anchor = Anchor([0x42; 32]);
     let payload = vec![
         Value::Scalar(Scalar::from(7u64)),
@@ -730,7 +730,7 @@ impl Delegate for StubDelegate {
     fn commit_variable(
         &mut self,
         _commitment: &Commitment,
-    ) -> Result<(CompressedRistretto, bulletproofs::r1cs::Variable), VMError> {
+    ) -> Result<(CompressedDecaf, bulletproofs::r1cs::Variable), VMError> {
         unreachable!("StubDelegate::commit_variable should not be called in Phase-10 tests");
     }
 }
@@ -761,22 +761,20 @@ pub(crate) fn run_external_steps<'g>(
     (vm, prover)
 }
 
-/// Helper: turn a scalar secret into a `(CompressedRistretto, sk)`
-/// pair. The CompressedRistretto is the verification key; the
+/// Helper: turn a scalar secret into a `(CompressedDecaf, sk)`
+/// pair. The CompressedDecaf is the verification key; the
 /// scalar is the signing key.
-pub(crate) fn signing_keypair(secret: u64) -> (CompressedRistretto, DalekScalar) {
-    use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
+pub(crate) fn signing_keypair(secret: u64) -> (CompressedDecaf, DalekScalar) {
+    use decaf448::constants::DECAF_BASEPOINT_TABLE;
     let sk = DalekScalar::from(secret);
-    let vk = (RISTRETTO_BASEPOINT_TABLE * &sk).compress();
+    let vk = (DECAF_BASEPOINT_TABLE * &sk).compress();
     (vk, sk)
 }
 
 /// Helper: build a script that consumes one contract via input+signtx
 /// and then drops the single payload. Returns the script
 /// builder (including witnesses) and the consumed contract's id.
-pub(crate) fn make_signtx_script_with_contract(
-    vk: CompressedRistretto,
-) -> (ScriptBuilder, ContractID) {
+pub(crate) fn make_signtx_script_with_contract(vk: CompressedDecaf) -> (ScriptBuilder, ContractID) {
     let contract = Contract::new(
         Predicate::opaque(vk),
         Anchor([0x42; 32]),
@@ -897,7 +895,7 @@ pub(crate) struct NMOutputSpec {
 /// caller-chosen `tag`. The tag picks the encoding distinct
 /// from other outputs; the resulting compressed point IS a
 /// valid Ristretto encoding (unlike a bare `[0xbN; 32]` array).
-pub(crate) fn output_predicate_point(tag: u8) -> CompressedRistretto {
+pub(crate) fn output_predicate_point(tag: u8) -> CompressedDecaf {
     let mut blinding = TEST_BLINDING_KEY;
     blinding[0] = tag;
     PredicateTree::scripts_only(vec![Vec::new()], blinding)

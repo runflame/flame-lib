@@ -7,8 +7,8 @@ use cells::{
 };
 
 use crate::errors::VMError;
-use crate::Scalar;
 use crate::Value;
+use crate::{Scalar, SCALAR_LEN};
 
 /// Bound recursively owned runtime records independently of wire nesting.
 /// Native wrapping is cheap, but Rust rollback cloning and destruction recurse.
@@ -130,7 +130,7 @@ impl Dict {
                 return Ok(0);
             };
             let first = first.to_bytes();
-            let mut differences = [0u8; 32];
+            let mut differences = [0u8; SCALAR_LEN];
             for key in self.values.keys() {
                 for ((difference, byte), first) in
                     differences.iter_mut().zip(key.to_bytes()).zip(first)
@@ -150,9 +150,9 @@ impl Dict {
             let height = n.min(varying_digits + 1);
             let references = n.min(4);
             let reference_size = 2 + 34 * (1 + self.encoding_mask().count_ones() as u64);
-            // A node has a descriptor (2), header (3), <=32 label bytes, and
+            // A node has a descriptor (2), header (3), <=56 label bytes, and
             // <=4 references. Charge one work unit per node and reference too.
-            let node_work = 38 + references * (reference_size + 1);
+            let node_work = 62 + references * (reference_size + 1);
             return n
                 .checked_mul(2 * (height + 1) * node_work)
                 .ok_or(CellError::LimitExceeded);
@@ -501,9 +501,9 @@ impl Dict {
                 return Err(CellError::InvalidFormat);
             }
             let trie = if len == 0 {
-                Trie::new(32)?
+                Trie::new(SCALAR_LEN)?
             } else {
-                Trie::from_cell(slice.load_ref()?, 32)?
+                Trie::from_cell(slice.load_ref()?, SCALAR_LEN)?
             };
             Ok(Self {
                 index: DictIndex::CellBacked(Box::new(trie)),
@@ -628,7 +628,7 @@ impl Dict {
             return Err(CellError::LimitExceeded);
         }
         let mut trie = match &self.index {
-            DictIndex::Native => Trie::new(32)?,
+            DictIndex::Native => Trie::new(SCALAR_LEN)?,
             DictIndex::CellBacked(trie) => (**trie).clone(),
         };
         for (key, value) in &self.values {
@@ -676,14 +676,14 @@ impl CellDecode for Dict {
 }
 
 /// Big-endian path representation preserves unsigned numeric Scalar order.
-pub fn key_path(key: &Scalar) -> [u8; 32] {
+pub fn key_path(key: &Scalar) -> [u8; SCALAR_LEN] {
     let mut bytes = key.to_bytes();
     bytes.reverse();
     bytes
 }
 
 fn scalar_from_path(path: Vec<u8>) -> Result<Scalar, CellError> {
-    let mut bytes: [u8; 32] = path.try_into().map_err(|_| CellError::InvalidFormat)?;
+    let mut bytes: [u8; SCALAR_LEN] = path.try_into().map_err(|_| CellError::InvalidFormat)?;
     bytes.reverse();
     Scalar::from_bytes(bytes).ok_or(CellError::InvalidFormat)
 }
@@ -813,7 +813,7 @@ mod tests {
                 let mut dict = Dict::new();
                 for i in 0..n {
                     let key = if sparse {
-                        let mut bytes = [0u8; 32];
+                        let mut bytes = [0u8; 56];
                         bytes[i as usize % 31] = i as u8 + 1;
                         Scalar::from_bytes(bytes).unwrap()
                     } else {
@@ -821,7 +821,7 @@ mod tests {
                     };
                     dict.insert(key, v(i));
                 }
-                let mut trie = Trie::new(32).unwrap();
+                let mut trie = Trie::new(SCALAR_LEN).unwrap();
                 let mut meter = Meter(0);
                 let mut ids = HashSet::new();
                 let mut builds = 0;
@@ -1047,7 +1047,8 @@ mod tests {
         assert!(original.values.is_empty());
         assert!(copy.values.is_empty());
         assert_eq!(copy.to_cell().unwrap().id(), full.id());
-        copy.insert_resolved(Scalar::ZERO, v(9), &mut cells).unwrap();
+        copy.insert_resolved(Scalar::ZERO, v(9), &mut cells)
+            .unwrap();
         assert!(matches!(
             original.get_resolved(&Scalar::ZERO, &mut cells).unwrap(),
             Some(Value::Dict(dict)) if dict.is_copyable()
@@ -1072,7 +1073,9 @@ mod tests {
             lazy.get_resolved(&Scalar::ZERO, &mut ()),
             Err(CellError::InvalidFormat)
         ));
-        let outer = Dict::from_values(vec![Value::Dict(lazy)]).to_cell().unwrap();
+        let outer = Dict::from_values(vec![Value::Dict(lazy)])
+            .to_cell()
+            .unwrap();
         assert!(matches!(
             Dict::from_cell(&outer, &mut ()),
             Err(CellError::InvalidFormat)
@@ -1080,7 +1083,9 @@ mod tests {
 
         let mut poisoned = Dict::from_values(vec![token(0)]);
         poisoned.remove(&Scalar::ZERO).unwrap();
-        let outer = Dict::from_values(vec![Value::Dict(poisoned)]).to_cell().unwrap();
+        let outer = Dict::from_values(vec![Value::Dict(poisoned)])
+            .to_cell()
+            .unwrap();
         let mut payload = outer.payload().to_vec();
         payload[8] |= 4;
         let forged = Cell::new(payload, outer.refs().to_vec()).unwrap();
@@ -1268,8 +1273,8 @@ mod tests {
             Err(CellError::MalformedTrie)
         ));
 
-        let mut trie = Trie::new(32).unwrap();
-        trie.insert(&[255; 32], v(1).to_cell().unwrap(), &mut ())
+        let mut trie = Trie::new(SCALAR_LEN).unwrap();
+        trie.insert(&[255; SCALAR_LEN], v(1).to_cell().unwrap(), &mut ())
             .unwrap();
         let mut builder = CellBuilder::new();
         builder

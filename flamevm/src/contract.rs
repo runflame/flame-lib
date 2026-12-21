@@ -5,26 +5,26 @@ use cells::{
     CellBuilder, CellDecode, CellEncode, CellError, CellID, CellReader, CellRef, CellSlice,
 };
 use core::{any::Any, fmt};
-use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
-use curve25519_dalek::ristretto::CompressedRistretto;
-use curve25519_dalek::scalar::Scalar;
+use decaf448::constants::DECAF_BASEPOINT_TABLE;
+use decaf448::decaf::CompressedDecaf;
+use decaf448::scalar::Scalar;
 use merlin::Transcript;
 
-use crate::{errors::VMError, vm::Anchor, ScriptBuilder, Value};
+use crate::{crypto::POINT_LEN, errors::VMError, vm::Anchor, ScriptBuilder, Value};
 
 /// The Cell ID of a Contract output: predicate, anchor, and one payload Value.
 pub type ContractID = CellID;
 
-/// Prover-side metadata; never part of a Predicate's 32-byte public encoding.
+/// Prover-side metadata; never part of a Predicate's 56-byte public encoding.
 pub trait PredicateWitness: Any + Send + Sync + fmt::Debug {
-    fn to_point(&self) -> CompressedRistretto;
+    fn to_point(&self) -> CompressedDecaf;
     fn clone_witness(&self) -> Box<dyn PredicateWitness>;
     fn as_any(&self) -> &dyn Any;
 }
 
 /// Unlock condition P = X + H(X, program Cell hash(0)) · B.
 pub struct Predicate {
-    pub(crate) point: CompressedRistretto,
+    pub(crate) point: CompressedDecaf,
     pub(crate) witness: Option<Box<dyn PredicateWitness>>,
 }
 
@@ -47,15 +47,15 @@ impl fmt::Debug for Predicate {
 /// Branch selection is ordinary bytecode, not part of the `open` opcode.
 #[derive(Clone, Debug)]
 pub struct PredicateTree {
-    pub(crate) internal_key: CompressedRistretto,
+    pub(crate) internal_key: CompressedDecaf,
     programs: Vec<cells::Cell>,
     root: CellRef,
-    pub(crate) point: CompressedRistretto,
+    pub(crate) point: CompressedDecaf,
     scripts: Vec<ScriptBuilder>,
 }
 
 impl PredicateWitness for PredicateTree {
-    fn to_point(&self) -> CompressedRistretto {
+    fn to_point(&self) -> CompressedDecaf {
         self.point
     }
     fn clone_witness(&self) -> Box<dyn PredicateWitness> {
@@ -67,7 +67,7 @@ impl PredicateWitness for PredicateTree {
 }
 
 impl Predicate {
-    pub fn opaque(point: CompressedRistretto) -> Self {
+    pub fn opaque(point: CompressedDecaf) -> Self {
         Self {
             point,
             witness: None,
@@ -84,7 +84,7 @@ impl Predicate {
     pub fn tree(tree: PredicateTree) -> Self {
         Self::with_witness(tree)
     }
-    pub fn to_point(&self) -> CompressedRistretto {
+    pub fn to_point(&self) -> CompressedDecaf {
         self.point
     }
     pub fn to_opaque(&self) -> Self {
@@ -95,31 +95,28 @@ impl Predicate {
         self.witness.as_ref()?.as_any().downcast_ref::<W>()
     }
 
-    pub fn verification_key(&self) -> CompressedRistretto {
+    pub fn verification_key(&self) -> CompressedDecaf {
         self.point
     }
 
     /// Unknown discrete log, disabling the key-path spend.
-    pub fn unspendable_key() -> CompressedRistretto {
+    pub fn unspendable_key() -> CompressedDecaf {
         PedersenGens::default().B_blinding.compress()
     }
 
     /// Creates a predicate directly from any policy Cell's level-zero commitment.
-    pub fn taproot(
-        internal_key: CompressedRistretto,
-        program: &cells::Cell,
-    ) -> Result<Self, VMError> {
+    pub fn taproot(internal_key: CompressedDecaf, program: &cells::Cell) -> Result<Self, VMError> {
         let internal = internal_key.decompress().ok_or(VMError::InvalidPoint)?;
         let tweak = taproot_tweak(&internal_key, &program.hash(0)?);
         Ok(Self::opaque(
-            (internal + RISTRETTO_BASEPOINT_TABLE * &tweak).compress(),
+            (internal + DECAF_BASEPOINT_TABLE * &tweak).compress(),
         ))
     }
 
     /// Authentication does not execute code or turn pruning records into bodies.
     pub fn verify_taproot(
         &self,
-        internal_key: &CompressedRistretto,
+        internal_key: &CompressedDecaf,
         program: &cells::Cell,
     ) -> Result<(), VMError> {
         let predicate = Self::taproot(*internal_key, program).map_err(|error| match error {
@@ -145,7 +142,7 @@ impl CellDecode for Predicate {
         slice: &mut CellSlice<'_>,
         cells: &mut R,
     ) -> Result<Self, CellError> {
-        Ok(Self::opaque(CompressedRistretto(<[u8; 32]>::decode(
+        Ok(Self::opaque(CompressedDecaf(<[u8; POINT_LEN]>::decode(
             slice, cells,
         )?)))
     }
@@ -153,7 +150,7 @@ impl CellDecode for Predicate {
 
 impl PredicateTree {
     pub fn new(
-        internal_key: Option<CompressedRistretto>,
+        internal_key: Option<CompressedDecaf>,
         programs: Vec<Vec<u8>>,
         blinding_key: [u8; 32],
     ) -> Result<Self, VMError> {
@@ -165,7 +162,7 @@ impl PredicateTree {
     }
 
     pub fn from_cells(
-        internal_key: Option<CompressedRistretto>,
+        internal_key: Option<CompressedDecaf>,
         programs: Vec<cells::Cell>,
         blinding_key: [u8; 32],
     ) -> Result<Self, VMError> {
@@ -203,7 +200,7 @@ impl PredicateTree {
     }
 
     pub fn from_scripts(
-        internal_key: Option<CompressedRistretto>,
+        internal_key: Option<CompressedDecaf>,
         programs: Vec<ScriptBuilder>,
         blinding_key: [u8; 32],
     ) -> Result<Self, VMError> {
@@ -222,7 +219,7 @@ impl PredicateTree {
     pub fn scripts_only(programs: Vec<Vec<u8>>, blinding_key: [u8; 32]) -> Result<Self, VMError> {
         Self::new(None, programs, blinding_key)
     }
-    pub fn internal_key(&self) -> &CompressedRistretto {
+    pub fn internal_key(&self) -> &CompressedDecaf {
         &self.internal_key
     }
     pub fn programs(&self) -> impl Iterator<Item = &cells::Cell> {
@@ -258,7 +255,7 @@ impl PredicateTree {
 /// Host-side opening data; the VM receives the Point and Cell separately.
 #[derive(Clone, Debug)]
 pub struct TaprootOpening {
-    pub internal_key: CompressedRistretto,
+    pub internal_key: CompressedDecaf,
     pub root: cells::Cell,
 }
 
@@ -406,11 +403,11 @@ impl CellDecode for Contract {
 }
 
 /// Merlin is retained for proof binding, not Cell content addressing.
-fn taproot_tweak(internal_key: &CompressedRistretto, root: &CellID) -> Scalar {
+fn taproot_tweak(internal_key: &CompressedDecaf, root: &CellID) -> Scalar {
     let mut transcript = Transcript::new(b"flamevm.taproot");
     transcript.append_message(b"key", internal_key.as_bytes());
     transcript.append_message(b"root", root);
-    let mut bytes = [0; 64];
+    let mut bytes = [0; 112];
     transcript.challenge_bytes(b"h", &mut bytes);
     Scalar::from_bytes_mod_order_wide(&bytes)
 }
@@ -448,10 +445,10 @@ mod tests {
         .unwrap();
         let cell = contract.to_cell().unwrap();
         assert_eq!(
-            &cell.payload()[..32],
+            &cell.payload()[..56],
             contract.predicate.to_point().as_bytes()
         );
-        assert_eq!(&cell.payload()[32..64], &[9; 32]);
+        assert_eq!(&cell.payload()[56..88], &[9; 32]);
         assert_eq!(contract.id(), cell.id());
         let decoded = Contract::from_cell(&cell, &mut ()).unwrap();
         assert_eq!(decoded.id(), contract.id());
@@ -492,8 +489,8 @@ mod tests {
             predicate.verify_taproot(&opening.internal_key, &forged),
             Err(VMError::TaprootProofMismatch)
         ));
-        let other_key = (RISTRETTO_BASEPOINT_TABLE * &Scalar::from(7u64)).compress();
-        for key in [other_key, CompressedRistretto([0xff; 32])] {
+        let other_key = (DECAF_BASEPOINT_TABLE * &Scalar::from(7u64)).compress();
+        for key in [other_key, CompressedDecaf([0xff; 56])] {
             assert!(matches!(
                 predicate.verify_taproot(&key, &opening.root),
                 Err(VMError::TaprootProofMismatch)

@@ -561,25 +561,25 @@ fn clean_call_cs_alloc_propagates_to_parent_proof() {
 /// envelope signature).
 #[test]
 fn failed_call_rolls_back_every_state_lane() {
-    use curve25519_dalek::constants::RISTRETTO_BASEPOINT_COMPRESSED;
+    use decaf448::constants::DECAF_BASEPOINT_COMPRESSED;
     let pc_gens = PedersenGens::default();
-    let g_bytes = *RISTRETTO_BASEPOINT_COMPRESSED.as_bytes();
+    let g_bytes = *DECAF_BASEPOINT_COMPRESSED.as_bytes();
 
     let inner = ScriptBuilder::new()
         // ── lane 1: TxLog (Output) ──────────────────────────────
         .push_int(42u64)
-        .push_point([0xbb; 32])
+        .push_point([0xbb; 56])
         .output()
         // ── lane 2: TxLog (Send) ────────────────────────────────
         .push_int(0u64) // unit request
-        .push_literal(CellValue::from_bytes(vec![0u8; 32]).unwrap()) // refund (32 B)
+        .push_literal(CellValue::from_bytes(vec![0u8; 56]).unwrap()) // refund (56 B)
         .push_int(1u64) // gas
         .push_literal(actor_address(&ActorID::from([0xcc; 32])))
         .send()
         // ── lane 3: deferred_sigs (signtx records TxBound) ──────
         .push_int(0u64)
         .dict() // one empty Dict payload
-        .push_point([0xdd; 32]) // predicate
+        .push_point([0xdd; 56]) // predicate
         .contract() // → Contract on stack
         .signtx() // returns the single payload; records TxBound
         .drop_()

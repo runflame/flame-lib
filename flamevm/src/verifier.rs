@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 use bulletproofs::r1cs::{self, ConstraintSystem, R1CSProof};
 use bulletproofs::{BulletproofGens, PedersenGens};
-use curve25519_dalek::ristretto::CompressedRistretto;
+use decaf448::decaf::CompressedDecaf;
 use merlin::Transcript;
 
 /// Shared singleton bulletproof generators. **Must** match
@@ -218,7 +218,7 @@ impl Delegate for Verifier {
     fn commit_variable(
         &mut self,
         commitment: &Commitment,
-    ) -> Result<(CompressedRistretto, r1cs::Variable), VMError> {
+    ) -> Result<(CompressedDecaf, r1cs::Variable), VMError> {
         // Verifier-side: only the closed point is known. Call
         // `cs.commit(point)` — bulletproofs allocates a CS variable
         // bound to that point. The prover's matching call uses

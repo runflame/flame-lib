@@ -308,7 +308,7 @@ fn issuepub_with_point_qty_errors_typenotscalar() {
     // lives in `issuepriv`, not in dispatch-peek on this opcode.
     let actor = ActorID::from([0x55; 32]);
     let script = ScriptBuilder::new()
-        .push_point([0u8; 32])
+        .push_point([0u8; 56])
         .push_literal(CellValue::from_bytes(b"gold".to_vec()).unwrap())
         .issuepub()
         .to_bytecode();
@@ -358,7 +358,7 @@ fn issuepriv_emits_token_with_predicate_bound_flavor() {
     use bulletproofs::PedersenGens;
     let pc_gens = PedersenGens::default();
     let qty_int = Scalar::from(42u64);
-    let qty_blind = curve25519_dalek::scalar::Scalar::from(11u64);
+    let qty_blind = decaf448::scalar::Scalar::from(11u64);
     let qty_commit = Commitment::blinded_with_factor(qty_int, qty_blind);
     let tag_str = CellValue::from_bytes(b"gold".to_vec()).unwrap();
 
@@ -367,7 +367,7 @@ fn issuepriv_emits_token_with_predicate_bound_flavor() {
     // witness from `Point::commitment(...)`, leaving a `Closed`
     // commitment that `Prover::commit_variable` rejects with
     // `WitnessMissing`. Same pattern as the encrypted-borrow test.
-    use curve25519_dalek::ristretto::CompressedRistretto;
+    use decaf448::decaf::CompressedDecaf;
     let program = ScriptBuilder::new()
         .push_point_typed(Point::commitment(qty_commit.clone()))
         .commit()
@@ -376,7 +376,7 @@ fn issuepriv_emits_token_with_predicate_bound_flavor() {
         .return_();
     let parent = CallFrame::new(Vec::new(), CallKind::ExternalRoot, 20_000).with_readwrite(true);
     let child_kind = CallKind::ContractOpen {
-        predicate: Predicate::opaque(CompressedRistretto([0u8; 32])),
+        predicate: Predicate::opaque(CompressedDecaf([0u8; 56])),
         external_context: true,
         caller_id: None,
     };
@@ -392,7 +392,7 @@ fn issuepriv_emits_token_with_predicate_bound_flavor() {
     }
 
     // After `return`: parent stack = [Token, success=1].
-    let predicate = Predicate::opaque(curve25519_dalek::ristretto::CompressedRistretto([0u8; 32]));
+    let predicate = Predicate::opaque(decaf448::decaf::CompressedDecaf([0u8; 56]));
     let expected_flv = flavor_from_predicate(&predicate, tag_str.payload().unwrap());
     assert_eq!(vm.current_call.stack.len(), 2);
     match &vm.current_call.stack[0] {
@@ -457,12 +457,12 @@ fn issuepriv_in_internal_context_yields_failure_marker() {
     // `op_open_cs_blocked_when_external_context_false` pattern in
     // test_contracts.rs.
     use crate::vm::{Anchor, CallFrame, CallKind, VM};
-    use curve25519_dalek::ristretto::CompressedRistretto;
+    use decaf448::decaf::CompressedDecaf;
     let mut parent = CallFrame::new(Vec::new(), CallKind::ExternalRoot, 500).with_readwrite(true);
     parent.snap_failure_values = vec![Value::Scalar(Scalar::ZERO)];
     let script = ScriptBuilder::new().issuepriv().to_bytecode();
     let child_kind = CallKind::ContractOpen {
-        predicate: Predicate::opaque(CompressedRistretto([0u8; 32])),
+        predicate: Predicate::opaque(CompressedDecaf([0u8; 56])),
         external_context: false, // → require_external() will error
         caller_id: None,
     };
@@ -498,11 +498,11 @@ fn issuepriv_prove_then_verify_end_to_end() {
     // CS variable commitment, 64-bit range proof, batch verifier,
     // TxID-bound finalize — is exercised.
     use bulletproofs::PedersenGens;
-    use curve25519_dalek::ristretto::CompressedRistretto;
+    use decaf448::decaf::CompressedDecaf;
 
     let pc_gens = PedersenGens::default();
     let qty_int = Scalar::from(42u64);
-    let qty_blind = curve25519_dalek::scalar::Scalar::from(11u64);
+    let qty_blind = decaf448::scalar::Scalar::from(11u64);
     let qty_commit = Commitment::blinded_with_factor(qty_int, qty_blind);
     let tag_str = CellValue::from_bytes(b"gold".to_vec()).unwrap();
 
@@ -730,7 +730,7 @@ fn borrow_with_point_errors_tokenrequirescs() {
     // pushpoint, push:7, borrow → Point qty → CS required.
     let mut vm = vm_with_script(
         ScriptBuilder::new()
-            .push_point([0u8; 32])
+            .push_point([0u8; 56])
             .push_int(7u64)
             .borrow()
             .to_bytecode(),
@@ -877,7 +877,7 @@ fn issuepubflv_rejects_non_32_byte_cid() {
 #[test]
 fn issueprivflv_pushes_correct_flavor() {
     // pushstr <32-byte predicate point>, pushstr "gold", issueprivflv.
-    let pred_bytes = [0xcd; 32];
+    let pred_bytes = [0xcd; 56];
     let script = ScriptBuilder::new()
         .push_literal(CellValue::from_bytes(pred_bytes.to_vec()).unwrap())
         .push_literal(CellValue::from_bytes(b"gold".to_vec()).unwrap())
@@ -885,7 +885,7 @@ fn issueprivflv_pushes_correct_flavor() {
         .to_bytecode();
     let mut vm = vm_with_script(script);
     run_to_end(&mut vm).expect("issueprivflv ok");
-    let predicate = Predicate::opaque(curve25519_dalek::ristretto::CompressedRistretto(pred_bytes));
+    let predicate = Predicate::opaque(decaf448::decaf::CompressedDecaf(pred_bytes));
     let expected = flavor_from_predicate(&predicate, b"gold");
     assert_eq!(vm.current_call.stack.len(), 1);
     assert_int(&vm.current_call.stack[0], expected);

@@ -14,7 +14,7 @@ use crate::MultiscalarMul;
 
 #[test]
 fn evalpoint_computes_public_sums_in_external_and_actor_contexts() {
-    use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT as G;
+    use decaf448::constants::DECAF_BASEPOINT_POINT as G;
     for msm in [
         MultiscalarMul::default(),
         MultiscalarMul::term(DalekScalar::from(3u64), G.compress()),
@@ -48,7 +48,7 @@ fn evalpoint_computes_public_sums_in_external_and_actor_contexts() {
     }
     assert_eq!(
         MultiscalarMul::default().evaluate().unwrap().to_bytes(),
-        [0; 32]
+        [0; 56]
     );
     let result = MultiscalarMul::term(DalekScalar::from(3u64), G.compress())
         .evaluate()
@@ -61,7 +61,7 @@ fn evalpoint_computes_public_sums_in_external_and_actor_contexts() {
 
 #[test]
 fn evalpoint_checks_malformed_points_even_with_zero_coefficients() {
-    let invalid = CompressedRistretto([0xff; 32]);
+    let invalid = CompressedDecaf([0xff; 56]);
     for scalar in [DalekScalar::ZERO, DalekScalar::ONE] {
         let mut vm = vm_with_script(ScriptBuilder::new().eval_point());
         vm.current_call.stack = vec![Value::MultiscalarMul(MultiscalarMul::term(scalar, invalid))];
@@ -73,7 +73,7 @@ fn evalpoint_checks_malformed_points_even_with_zero_coefficients() {
 
 #[test]
 fn type_dependent_verify_and_evalpoint_prices_are_exact_and_precharged() {
-    use curve25519_dalek::constants::RISTRETTO_BASEPOINT_COMPRESSED as G;
+    use decaf448::constants::DECAF_BASEPOINT_COMPRESSED as G;
     for terms in [0, 1, 2, 8, 64] {
         let mut msm = MultiscalarMul::default();
         for _ in 0..terms {
@@ -142,7 +142,7 @@ fn type_dependent_verify_and_evalpoint_prices_are_exact_and_precharged() {
 fn evalpoint_rejects_other_types_without_consuming_them() {
     for value in [
         Value::Scalar(Scalar::ONE),
-        Value::Point(Point::from_bytes([0; 32])),
+        Value::Point(Point::from_bytes([0; 56])),
         Value::Expression(Expression::constant(Scalar::ONE)),
         Value::ClearToken(ClearToken::new(Scalar::ONE, FLAME_FLAVOR)),
     ] {
@@ -167,7 +167,7 @@ fn evalpoint_rejects_other_types_without_consuming_them() {
 
 #[test]
 fn evalpoint_result_branches_and_serializes_with_prover_verifier_agreement() {
-    use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT as G;
+    use decaf448::constants::DECAF_BASEPOINT_POINT as G;
     let expected = (G * DalekScalar::from(3u64)).compress().to_bytes();
     let program = ScriptBuilder::new()
         .push_int(3u64)
@@ -209,7 +209,7 @@ fn evalpoint_result_branches_and_serializes_with_prover_verifier_agreement() {
             .push_point(G.compress().to_bytes())
             .mul()
             .eval_point()
-            .push_point([0; 32])
+            .push_point([0; 56])
             .eq()
             .verify()
             .drop_()
@@ -222,7 +222,7 @@ fn evalpoint_result_branches_and_serializes_with_prover_verifier_agreement() {
 fn evalpoint_failure_restores_locked_payload_arguments_and_parent_debt() {
     let code = ScriptBuilder::new()
         .push_int(0u64)
-        .push_point([0xff; 32])
+        .push_point([0xff; 56])
         .mul()
         .eval_point()
         .to_cell()
@@ -264,8 +264,8 @@ fn evalpoint_failure_restores_locked_payload_arguments_and_parent_debt() {
 fn op_add_point_point_lifts_to_msm() {
     let mut vm = vm_with_script(
         ScriptBuilder::new()
-            .push_point([0x55; 32])
-            .push_point([0x66; 32])
+            .push_point([0x55; 56])
+            .push_point([0x66; 56])
             .add()
             .to_bytecode(),
     );
@@ -282,7 +282,7 @@ fn op_mul_int_point_lifts_to_msm() {
     let mut vm = vm_with_script(
         ScriptBuilder::new()
             .push_int(3u64)
-            .push_point([0x55; 32])
+            .push_point([0x55; 56])
             .mul()
             .to_bytecode(),
     );
@@ -298,7 +298,7 @@ fn op_mul_int_point_lifts_to_msm() {
 fn op_mul_point_int_lifts_to_msm() {
     let mut vm = vm_with_script(
         ScriptBuilder::new()
-            .push_point([0x55; 32])
+            .push_point([0x55; 56])
             .push_int(3u64)
             .mul()
             .to_bytecode(),
@@ -312,7 +312,7 @@ fn op_mul_point_int_lifts_to_msm() {
 fn op_neg_point_lifts_to_msm() {
     let mut vm = vm_with_script(
         ScriptBuilder::new()
-            .push_point([0x55; 32])
+            .push_point([0x55; 56])
             .neg()
             .to_bytecode(),
     );
@@ -328,11 +328,11 @@ fn op_neg_point_lifts_to_msm() {
 fn op_add_msm_msm_concatenates() {
     // Build two MSMs (each of size 2 via point+point), then add them.
     let script = ScriptBuilder::new()
-        .push_point([0x11; 32])
-        .push_point([0x22; 32])
+        .push_point([0x11; 56])
+        .push_point([0x22; 56])
         .add() // MSM_A
-        .push_point([0x33; 32])
-        .push_point([0x44; 32])
+        .push_point([0x33; 56])
+        .push_point([0x44; 56])
         .add() // MSM_B
         .add() // MSM_A + MSM_B
         .to_bytecode();
@@ -348,8 +348,8 @@ fn op_add_msm_msm_concatenates() {
 #[test]
 fn op_mul_msm_int_scales() {
     let script = ScriptBuilder::new()
-        .push_point([0x11; 32])
-        .push_point([0x22; 32])
+        .push_point([0x11; 56])
+        .push_point([0x22; 56])
         .add() // MSM size 2
         .push_int(7u64)
         .mul() // scaled MSM
@@ -366,10 +366,10 @@ fn op_mul_msm_int_scales() {
 #[test]
 fn op_add_msm_point_appends_either_order() {
     let script = ScriptBuilder::new()
-        .push_point([0x11; 32])
-        .push_point([0x22; 32])
+        .push_point([0x11; 56])
+        .push_point([0x22; 56])
         .add() // MSM size 2
-        .push_point([0x33; 32])
+        .push_point([0x33; 56])
         .add() // MSM + point
         .to_bytecode();
     let mut vm = vm_with_script(script);
@@ -386,8 +386,8 @@ fn op_add_msm_point_appends_either_order() {
 fn op_mul_point_point_rejected() {
     let mut vm = vm_with_script(
         ScriptBuilder::new()
-            .push_point([0x55; 32])
-            .push_point([0x66; 32])
+            .push_point([0x55; 56])
+            .push_point([0x66; 56])
             .mul()
             .to_bytecode(),
     );
@@ -401,11 +401,11 @@ fn op_mul_point_point_rejected() {
 #[test]
 fn op_mul_msm_msm_rejected() {
     let script = ScriptBuilder::new()
-        .push_point([0x11; 32])
-        .push_point([0x22; 32])
+        .push_point([0x11; 56])
+        .push_point([0x22; 56])
         .add()
-        .push_point([0x33; 32])
-        .push_point([0x44; 32])
+        .push_point([0x33; 56])
+        .push_point([0x44; 56])
         .add()
         .mul()
         .to_bytecode();
@@ -423,7 +423,7 @@ fn op_mul_msm_msm_rejected() {
 fn msm_dup_rejects() {
     let mut vm = vm_with_script(
         ScriptBuilder::new()
-            .push_point([0x55; 32])
+            .push_point([0x55; 56])
             .neg()
             .dup_k(0)
             .to_bytecode(),
@@ -440,7 +440,7 @@ fn msm_dup_rejects() {
 fn msm_drop_succeeds() {
     let mut vm = vm_with_script(
         ScriptBuilder::new()
-            .push_point([0x55; 32])
+            .push_point([0x55; 56])
             .neg()
             .drop_()
             .to_bytecode(),
@@ -453,9 +453,9 @@ fn msm_drop_succeeds() {
 #[test]
 fn msm_in_contract_payload_rejected() {
     let script = ScriptBuilder::new()
-        .push_point([0x55; 32])
+        .push_point([0x55; 56])
         .neg() // → MSM
-        .push_point([0xaa; 32]) // predicate
+        .push_point([0xaa; 56]) // predicate
         .contract()
         .to_bytecode();
     let mut vm = vm_with_script(script);
@@ -477,7 +477,7 @@ fn msm_in_contract_payload_rejected() {
 fn verify_msm_identity_succeeds_end_to_end() {
     use bulletproofs::PedersenGens;
     let pc_gens = PedersenGens::default();
-    let g_bytes = *curve25519_dalek::constants::RISTRETTO_BASEPOINT_COMPRESSED.as_bytes();
+    let g_bytes = *decaf448::constants::DECAF_BASEPOINT_COMPRESSED.as_bytes();
     // push:0  pushpoint(G)  mul  verify
     let prog = ScriptBuilder::new()
         .push_int(0u64)
@@ -512,7 +512,7 @@ fn verify_msm_negation_sum_identity_succeeds() {
     let pc_gens = PedersenGens::default();
     // Use the basepoint (canonical valid Ristretto point) for both
     // terms so decompression succeeds on the verifier.
-    let g = curve25519_dalek::constants::RISTRETTO_BASEPOINT_COMPRESSED;
+    let g = decaf448::constants::DECAF_BASEPOINT_COMPRESSED;
     let g_bytes = *g.as_bytes();
     // pushpoint(G)  pushpoint(G)  neg  add  verify
     // Stack after neg: [G_msm(-1)] then push G → [MSM(-1,G), G]; add → MSM with terms [(-1,G), (1,G)].
@@ -549,7 +549,7 @@ fn verify_msm_negation_sum_identity_succeeds() {
 fn verify_msm_nonidentity_rejected_at_batch() {
     use bulletproofs::PedersenGens;
     let pc_gens = PedersenGens::default();
-    let g = curve25519_dalek::constants::RISTRETTO_BASEPOINT_COMPRESSED;
+    let g = decaf448::constants::DECAF_BASEPOINT_COMPRESSED;
     let g_bytes = *g.as_bytes();
     // push:1  pushpoint(G)  mul  verify
     let prog = ScriptBuilder::new()
@@ -586,8 +586,8 @@ fn verify_msm_nonidentity_rejected_at_batch() {
 fn verify_msm_invalid_point_rejected_at_batch() {
     use bulletproofs::PedersenGens;
     let pc_gens = PedersenGens::default();
-    // 0xff-filled bytes do not decompress as a valid Ristretto point.
-    let bad = [0xff; 32];
+    // 0xff-filled bytes do not decompress as a valid decaf448 point.
+    let bad = [0xff; 56];
     // push:0  pushpoint(bad)  mul  verify — even with coefficient 0,
     // `verify` records failed decompression as `None`, so scheduling succeeds
     // but final batch acceptance fails.
@@ -623,7 +623,7 @@ fn verify_msm_invalid_point_rejected_at_batch() {
 fn verify_msm_in_internal_context_rejected() {
     let mut vm = vm_with_script(
         ScriptBuilder::new()
-            .push_point([0x55; 32])
+            .push_point([0x55; 56])
             .neg()
             .verify()
             .to_bytecode(),
@@ -636,7 +636,7 @@ fn verify_msm_in_internal_context_rejected() {
 
 #[test]
 fn verify_msm_debits_decompression_and_finalization_work() {
-    let point = curve25519_dalek::constants::RISTRETTO_BASEPOINT_COMPRESSED;
+    let point = decaf448::constants::DECAF_BASEPOINT_COMPRESSED;
     let msm = MultiscalarMul::term(DalekScalar::ZERO, point);
     let expected = GAS_PER_INSTRUCTION
         + 1 // rollback/operand growth for the one-term MSM
@@ -683,7 +683,7 @@ fn open_with_inner(inner: ScriptBuilder, recover_failed_contract: bool) -> Scrip
 fn failed_call_msm_does_not_pollute_parent_batch() {
     use bulletproofs::PedersenGens;
     let pc_gens = PedersenGens::default();
-    let g_bytes = *curve25519_dalek::constants::RISTRETTO_BASEPOINT_COMPRESSED.as_bytes();
+    let g_bytes = *decaf448::constants::DECAF_BASEPOINT_COMPRESSED.as_bytes();
 
     // Inner contract-open script: append a NON-identity MSM (1·G) to the
     // child frame's batch, then deliberately fail via `verify(0)` so
@@ -738,7 +738,7 @@ fn failed_call_msm_does_not_pollute_parent_batch() {
 fn clean_call_msm_propagates_to_parent_batch() {
     use bulletproofs::PedersenGens;
     let pc_gens = PedersenGens::default();
-    let g_bytes = *curve25519_dalek::constants::RISTRETTO_BASEPOINT_COMPRESSED.as_bytes();
+    let g_bytes = *decaf448::constants::DECAF_BASEPOINT_COMPRESSED.as_bytes();
 
     // Inner: append 1·G to batch, then return cleanly.
     let inner = ScriptBuilder::new()

@@ -14,7 +14,7 @@ use crate::keys::{self, KeyPath};
 const TX_VERSION: u32 = 1;
 
 /// The secret behind a confidential output: what its recipient needs in
-/// order to spend it. Scalars are 32 canonical little-endian bytes.
+/// order to spend it. Scalars are 56 canonical little-endian bytes.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct Opening {
     pub qty: u64,
@@ -270,14 +270,11 @@ pub fn replace_proofs(block_tx: Vec<u8>, proofs: Vec<Vec<u8>>) -> Result<Vec<u8>
     Ok(replaced)
 }
 
-/// The flavor an issuance mints under `predicate` (32 bytes, as
-/// [`crate::receiving_address_to_predicate`] gives it) and `tag`: 32 bytes.
+/// The flavor an issuance mints under `predicate` (56 bytes, as
+/// [`crate::receiving_address_to_predicate`] gives it) and `tag`: 56 bytes.
 #[uniffi::export]
 pub fn issued_flavor(predicate: Vec<u8>, tag: Vec<u8>) -> Result<Vec<u8>, FlameError> {
-    let point = curve25519_dalek::ristretto::CompressedRistretto(convert::array32(
-        "predicate",
-        &predicate,
-    )?);
+    let point = decaf448::decaf::CompressedDecaf(convert::array("predicate", &predicate)?);
     let predicate = flamevm::Predicate::opaque(point);
     Ok(flamepayments::issued_flavor(&predicate, &tag)
         .to_bytes()
@@ -288,7 +285,7 @@ fn input_spec(
     account: &SpendAccount,
     input: &TransferInput,
     position: usize,
-) -> Result<(InputSpec, curve25519_dalek::scalar::Scalar), FlameError> {
+) -> Result<(InputSpec, decaf448::scalar::Scalar), FlameError> {
     let published = contract::decode(&input.contract)?;
     let proof = flamechain::codec::proof_from_bytes(&input.proof)
         .map_err(|error| FlameError::bytes("proof", format!("{error:?}")))?;

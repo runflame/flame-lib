@@ -1,22 +1,28 @@
-use curve25519_dalek::ristretto::CompressedRistretto;
+use decaf448::decaf::CompressedDecaf;
 use merlin::Transcript;
 
 use crate::constraints::Commitment;
 use crate::contract::Predicate;
 use crate::errors::VMError;
 
-/// Ristretto255 group element on the stack — always 32 bytes on the
+/// How many bytes a compressed group element takes.
+pub const POINT_LEN: usize = 56;
+
+/// How many bytes a Schnorr signature takes: a point and a scalar.
+pub const SIGNATURE_LEN: usize = POINT_LEN + crate::scalar::SCALAR_LEN;
+
+/// decaf448 group element on the stack — always [`POINT_LEN`] bytes on the
 /// wire, but on the prover side may carry typed witness data for
 /// downstream constraint-system or predicate ops.
 ///
 /// `Opaque` is the verifier's view (and the prover's view when no
 /// witness is needed). `Commitment` and `Predicate` are prover-side
-/// variants that ride alongside the canonical 32-byte point. Boxed so
+/// variants that ride alongside the canonical 56-byte point. Boxed so
 /// the enum stays small and the common `Opaque` path is inline.
 #[derive(Clone, Debug)]
 pub enum Point {
     /// Verifier-visible compressed point.
-    Opaque(CompressedRistretto),
+    Opaque(CompressedDecaf),
     /// Pedersen commitment witness; canonical bytes via `commitment.to_point()`.
     Commitment(Box<Commitment>),
     /// Taproot predicate witness; canonical bytes via `predicate.to_point()`.
@@ -24,16 +30,16 @@ pub enum Point {
 }
 
 impl Point {
-    /// Wraps a `CompressedRistretto` as the verifier-visible `Opaque` variant.
-    pub fn from_compressed(p: CompressedRistretto) -> Self {
+    /// Wraps a `CompressedDecaf` as the verifier-visible `Opaque` variant.
+    pub fn from_compressed(p: CompressedDecaf) -> Self {
         Point::Opaque(p)
     }
 
-    /// Wraps 32 raw bytes as `Opaque`. Does not validate decompressability;
+    /// Wraps 56 raw bytes as `Opaque`. Does not validate decompressability;
     /// callers that need a valid group element must check via
     /// `to_compressed().decompress()`.
-    pub fn from_bytes(bytes: [u8; 32]) -> Self {
-        Point::Opaque(CompressedRistretto(bytes))
+    pub fn from_bytes(bytes: [u8; POINT_LEN]) -> Self {
+        Point::Opaque(CompressedDecaf(bytes))
     }
 
     /// Constructs a witness-bearing `Commitment` variant.
@@ -46,9 +52,9 @@ impl Point {
         Point::Predicate(Box::new(p))
     }
 
-    /// Returns the canonical 32-byte compressed Ristretto point. Cheap
+    /// Returns the canonical 56-byte compressed decaf448 point. Cheap
     /// for `Opaque`; computes the point for witness-bearing variants.
-    pub fn to_compressed(&self) -> CompressedRistretto {
+    pub fn to_compressed(&self) -> CompressedDecaf {
         match self {
             Point::Opaque(c) => *c,
             Point::Commitment(c) => c.to_point(),
@@ -56,9 +62,9 @@ impl Point {
         }
     }
 
-    /// Returns the canonical 32-byte form (owned). Convenience over
+    /// Returns the canonical 56-byte form (owned). Convenience over
     /// `to_compressed().to_bytes()` for sites that just need bytes.
-    pub fn to_bytes(&self) -> [u8; 32] {
+    pub fn to_bytes(&self) -> [u8; POINT_LEN] {
         *self.to_compressed().as_bytes()
     }
 

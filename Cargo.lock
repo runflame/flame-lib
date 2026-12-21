@@ -488,7 +488,7 @@ dependencies = [
  "async-trait",
  "bitcoind",
  "corepc-client",
- "curve25519-dalek 4.1.3",
+ "decaf448",
  "ed25519-dalek",
  "flamechain",
  "flamevm",
@@ -526,30 +526,11 @@ dependencies = [
 
 [[package]]
 name = "bulletproofs"
-version = "2.0.0"
-source = "git+https://github.com/runflame/bulletproofs?branch=develop#a2f52a0d1a502128f0064b7dace607c83ff7ff73"
+version = "0.1.0"
+source = "git+https://github.com/runflame/flame448?rev=5c6261b2920499676090b3c424c784ea317fa6c6#5c6261b2920499676090b3c424c784ea317fa6c6"
 dependencies = [
  "byteorder",
- "curve25519-dalek 4.1.3",
- "digest 0.10.7",
- "merlin",
- "rand 0.8.8",
- "rand_core 0.6.4",
- "serde",
- "serde_derive",
- "sha3",
- "subtle",
- "thiserror 1.0.69",
- "zeroize",
-]
-
-[[package]]
-name = "bulletproofs"
-version = "2.0.0"
-source = "git+https://github.com/runflame/bulletproofs?rev=a2f52a0d1a502128f0064b7dace607c83ff7ff73#a2f52a0d1a502128f0064b7dace607c83ff7ff73"
-dependencies = [
- "byteorder",
- "curve25519-dalek 4.1.3",
+ "decaf448",
  "digest 0.10.7",
  "merlin",
  "rand 0.8.8",
@@ -1110,9 +1091,7 @@ dependencies = [
  "curve25519-dalek-derive",
  "digest 0.10.7",
  "fiat-crypto 0.2.9",
- "rand_core 0.6.4",
  "rustc_version",
- "serde",
  "subtle",
  "zeroize",
 ]
@@ -1157,9 +1136,11 @@ dependencies = [
 [[package]]
 name = "decaf448"
 version = "0.1.0"
+source = "git+https://github.com/runflame/flame448?rev=5c6261b2920499676090b3c424c784ea317fa6c6#5c6261b2920499676090b3c424c784ea317fa6c6"
 dependencies = [
  "cpufeatures 0.2.17",
  "curve25519-dalek-derive",
+ "digest 0.10.7",
  "rand_core 0.6.4",
  "serde",
  "subtle",
@@ -1400,7 +1381,7 @@ dependencies = [
  "flamed",
  "flamevm",
  "rand 0.10.4",
- "starsig 0.1.0",
+ "starsig",
  "tempfile",
  "tokio",
  "tokio-util",
@@ -1420,10 +1401,10 @@ dependencies = [
 name = "flamebench"
 version = "0.1.0"
 dependencies = [
- "bulletproofs 2.0.0 (git+https://github.com/runflame/bulletproofs?branch=develop)",
+ "bulletproofs",
  "core_affinity",
  "criterion 0.8.2",
- "curve25519-dalek 4.1.3",
+ "decaf448",
  "flamechain",
  "flamekd",
  "flamepayments",
@@ -1455,7 +1436,7 @@ name = "flamed"
 version = "0.1.0"
 dependencies = [
  "clap 4.6.7",
- "curve25519-dalek 4.1.3",
+ "decaf448",
  "flamechain",
  "flamed-rpc",
  "flamekd",
@@ -1494,7 +1475,7 @@ version = "0.1.0"
 dependencies = [
  "bech32",
  "bip39",
- "curve25519-dalek 4.1.3",
+ "decaf448",
  "hex",
  "merlin",
  "thiserror 2.0.21",
@@ -1507,7 +1488,7 @@ version = "0.1.0"
 dependencies = [
  "aes-siv",
  "cells",
- "curve25519-dalek 4.1.3",
+ "decaf448",
  "flamechain",
  "flamekd",
  "flamevm",
@@ -1524,10 +1505,10 @@ dependencies = [
 name = "flamevm"
 version = "0.1.0"
 dependencies = [
- "bulletproofs 2.0.0 (git+https://github.com/runflame/bulletproofs?rev=a2f52a0d1a502128f0064b7dace607c83ff7ff73)",
+ "bulletproofs",
  "cells",
  "criterion 0.2.11",
- "curve25519-dalek 4.1.3",
+ "decaf448",
  "merlin",
  "musig",
  "rand 0.8.8",
@@ -1561,7 +1542,7 @@ dependencies = [
 name = "flamewallet-ffi"
 version = "0.0.1"
 dependencies = [
- "curve25519-dalek 4.1.3",
+ "decaf448",
  "flamechain",
  "flamekd",
  "flamepayments",
@@ -1577,7 +1558,7 @@ dependencies = [
 name = "flamewallet-wasm"
 version = "0.0.1"
 dependencies = [
- "curve25519-dalek 4.1.3",
+ "decaf448",
  "flamechain",
  "flamevm",
  "flamewallet-ffi",
@@ -2472,12 +2453,13 @@ dependencies = [
 [[package]]
 name = "musig"
 version = "0.1.0"
+source = "git+https://github.com/runflame/flame448?rev=5c6261b2920499676090b3c424c784ea317fa6c6#5c6261b2920499676090b3c424c784ea317fa6c6"
 dependencies = [
- "curve25519-dalek 4.1.3",
+ "decaf448",
  "merlin",
  "rand 0.8.8",
  "serde",
- "starsig 0.2.1",
+ "starsig",
  "subtle",
  "thiserror 1.0.69",
 ]
@@ -3513,10 +3495,10 @@ dependencies = [
 [[package]]
 name = "spacesuit"
 version = "0.1.0"
+source = "git+https://github.com/runflame/flame448?rev=5c6261b2920499676090b3c424c784ea317fa6c6#5c6261b2920499676090b3c424c784ea317fa6c6"
 dependencies = [
- "bulletproofs 2.0.0 (git+https://github.com/runflame/bulletproofs?rev=a2f52a0d1a502128f0064b7dace607c83ff7ff73)",
- "criterion 0.2.11",
- "curve25519-dalek 4.1.3",
+ "bulletproofs",
+ "decaf448",
  "merlin",
  "rand 0.8.8",
  "serde",
@@ -3543,21 +3525,9 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 [[package]]
 name = "starsig"
 version = "0.1.0"
+source = "git+https://github.com/runflame/flame448?rev=5c6261b2920499676090b3c424c784ea317fa6c6#5c6261b2920499676090b3c424c784ea317fa6c6"
 dependencies = [
  "decaf448",
- "hex",
- "merlin",
- "rand 0.8.8",
- "rand_core 0.6.4",
- "serde",
- "thiserror 1.0.69",
-]
-
-[[package]]
-name = "starsig"
-version = "0.2.1"
-dependencies = [
- "curve25519-dalek 4.1.3",
  "hex",
  "merlin",
  "rand 0.8.8",

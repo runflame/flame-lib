@@ -20,10 +20,10 @@
 //!
 //! [`Expression`]: crate::Expression
 
-use curve25519_dalek::ristretto::CompressedRistretto;
-use curve25519_dalek::ristretto::RistrettoPoint;
-use curve25519_dalek::scalar::Scalar as DalekScalar;
-use curve25519_dalek::traits::VartimeMultiscalarMul;
+use decaf448::decaf::CompressedDecaf;
+use decaf448::decaf::DecafPoint;
+use decaf448::scalar::Scalar as DalekScalar;
+use decaf448::traits::VartimeMultiscalarMul;
 
 use crate::crypto::Point;
 use crate::errors::VMError;
@@ -40,7 +40,7 @@ use crate::errors::VMError;
 /// appending the statement and retains failures as `None`; acceptance remains
 /// deferred until final batch verification, where any `None` rejects the batch.
 ///
-/// Internal storage is a flat `Vec<(DalekScalar, CompressedRistretto)>`.
+/// Internal storage is a flat `Vec<(DalekScalar, CompressedDecaf)>`.
 /// Once an MSM is on the stack, the originating `Point` enum variant
 /// (Opaque / Commitment / Predicate) is irrelevant — only the
 /// canonical compressed bytes matter for the verification equation,
@@ -48,9 +48,9 @@ use crate::errors::VMError;
 #[derive(Clone, Debug, Default)]
 pub struct MultiscalarMul {
     /// `(scalar, point)` terms whose weighted sum must equal the
-    /// Ristretto identity point. Empty MSM trivially verifies (sum
+    /// decaf448 identity point. Empty MSM trivially verifies (sum
     /// over zero terms is identity).
-    terms: Vec<(DalekScalar, CompressedRistretto)>,
+    terms: Vec<(DalekScalar, CompressedDecaf)>,
 }
 
 impl MultiscalarMul {
@@ -62,7 +62,7 @@ impl MultiscalarMul {
     }
 
     /// Constructs an MSM with a single term `(scalar, point)`.
-    pub fn term(s: DalekScalar, p: CompressedRistretto) -> Self {
+    pub fn term(s: DalekScalar, p: CompressedDecaf) -> Self {
         Self {
             terms: vec![(s, p)],
         }
@@ -87,7 +87,7 @@ impl MultiscalarMul {
             .iter()
             .map(|(_, point)| point.decompress().ok_or(VMError::InvalidPoint))
             .collect::<Result<Vec<_>, _>>()?;
-        let sum = RistrettoPoint::vartime_multiscalar_mul(
+        let sum = DecafPoint::vartime_multiscalar_mul(
             self.terms.iter().map(|(scalar, _)| scalar),
             points.iter(),
         );
@@ -101,7 +101,7 @@ impl MultiscalarMul {
     }
 
     /// Appends a single `(scalar, point)` term.
-    pub fn push_term(mut self, s: DalekScalar, p: CompressedRistretto) -> Self {
+    pub fn push_term(mut self, s: DalekScalar, p: CompressedDecaf) -> Self {
         self.terms.push((s, p));
         self
     }
@@ -128,7 +128,7 @@ impl MultiscalarMul {
     }
 
     /// Consumes self, returning the `(scalar, point)` terms.
-    pub fn into_terms(self) -> Vec<(DalekScalar, CompressedRistretto)> {
+    pub fn into_terms(self) -> Vec<(DalekScalar, CompressedDecaf)> {
         self.terms
     }
 }

@@ -101,15 +101,15 @@ fn addresses_and_counter() {
     let first = alice.next_address().expect("issue");
     assert_eq!(first.path, receiving(0));
     assert!(first.receiving_address.starts_with("t1"));
-    assert_eq!(first.receiving_address.len(), 120);
-    assert!(first.receiving_address[60..].starts_with("i1"));
+    assert_eq!(first.receiving_address.len(), 196);
+    assert!(first.receiving_address[98..].starts_with("i1"));
     let parsed =
         flamekd::ReceivingAddress::from_bech32(&first.receiving_address, flamekd::Network::Testnet)
             .expect("parse issued address");
     let tracking = parsed
         .to_tracking_address()
         .to_bech32(flamekd::Network::Testnet);
-    assert_eq!(&first.receiving_address[..60], tracking);
+    assert_eq!(&first.receiving_address[..98], tracking);
     assert_eq!(first.tracking_address, tracking);
     assert_eq!(
         predicate_to_tracking_address(first.predicate.clone(), Network::Testnet).expect("encode"),
@@ -173,9 +173,9 @@ fn addresses_and_counter() {
     let mainnet = wallet_on(&A_SEED, Network::Mainnet)
         .next_address()
         .expect("mainnet address");
-    assert_eq!(mainnet.receiving_address.len(), 120);
+    assert_eq!(mainnet.receiving_address.len(), 196);
     assert!(mainnet.receiving_address.starts_with("f1"));
-    assert!(mainnet.receiving_address[60..].starts_with("e1"));
+    assert!(mainnet.receiving_address[98..].starts_with("e1"));
     assert_eq!(
         receiving_address_to_predicate(mainnet.receiving_address, Network::Mainnet)
             .expect("parse mainnet address"),
@@ -215,17 +215,17 @@ fn predicate_to_tracking_address_refuses_what_is_not_a_point() {
             Err(FlameError::InvalidBytes { what, .. }) if what == "predicate"
         )
     };
-    assert!(refused(vec![0x01; 31]));
-    assert!(refused(vec![0x01; 33]));
-    // The identity, and bytes that decompress to no Ristretto point.
-    assert!(refused(vec![0x00; 32]));
-    assert!(refused(vec![0xff; 32]));
+    assert!(refused(vec![0x01; 55]));
+    assert!(refused(vec![0x01; 57]));
+    // The identity, and bytes that decompress to no decaf448 point.
+    assert!(refused(vec![0x00; 56]));
+    assert!(refused(vec![0xff; 56]));
 }
 
 #[test]
 fn constants() {
     // `docs/payments.md` "Notes" fixes the memo bound.
-    assert_eq!(memo_max_bytes(), 4006);
+    assert_eq!(memo_max_bytes(), 3958);
     assert_eq!(native_flavor(), FLAME_FLAVOR.to_bytes().to_vec());
 }
 
@@ -235,12 +235,12 @@ fn a_clear_output_reads_its_memo_from_its_note() {
     let bob = wallet(&B_SEED);
     let alice_address = alice.next_address().expect("issue");
     let allocation = Contract::new(
-        Predicate::opaque(curve25519_dalek::ristretto::CompressedRistretto(
+        Predicate::opaque(decaf448::decaf::CompressedDecaf(
             alice_address
                 .predicate
                 .clone()
                 .try_into()
-                .expect("32 bytes"),
+                .expect("56 bytes"),
         )),
         Anchor([0x07; 32]),
         Value::ClearToken(ClearToken::new(Scalar::from(ALLOCATION), FLAME_FLAVOR)),
@@ -359,12 +359,12 @@ fn two_wallets_spend_across_two_blocks() {
 
     // 1. A cleartext genesis allocation to Alice, as an indexer serves it.
     let allocation = Contract::new(
-        Predicate::opaque(curve25519_dalek::ristretto::CompressedRistretto(
+        Predicate::opaque(decaf448::decaf::CompressedDecaf(
             alice_address
                 .predicate
                 .clone()
                 .try_into()
-                .expect("32 bytes"),
+                .expect("56 bytes"),
         )),
         Anchor([0x07; 32]),
         Value::ClearToken(ClearToken::new(Scalar::from(ALLOCATION), FLAME_FLAVOR)),
@@ -669,7 +669,7 @@ fn two_wallets_spend_across_two_blocks() {
 
 fn allocation_to(address: &IssuedAddress, anchor: u8) -> Contract {
     Contract::new(
-        Predicate::opaque(curve25519_dalek::ristretto::CompressedRistretto(
+        Predicate::opaque(decaf448::decaf::CompressedDecaf(
             address.predicate.clone().try_into().expect("32 bytes"),
         )),
         Anchor([anchor; 32]),

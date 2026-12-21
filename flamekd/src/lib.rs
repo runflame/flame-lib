@@ -26,9 +26,9 @@
 
 use std::{fmt, str::FromStr};
 
-use curve25519_dalek::{
-    constants::RISTRETTO_BASEPOINT_POINT as G,
-    ristretto::{CompressedRistretto, RistrettoPoint},
+use decaf448::{
+    constants::DECAF_BASEPOINT_POINT as G,
+    decaf::{CompressedDecaf, DecafPoint},
     scalar::Scalar,
     traits::IsIdentity,
 };
@@ -66,8 +66,8 @@ pub enum Error {
     /// A scalar is not a canonical little-endian scalar modulo the group order.
     #[error("noncanonical scalar")]
     InvalidScalar,
-    /// A point is not a valid compressed Ristretto point.
-    #[error("invalid Ristretto point")]
+    /// A point is not a valid compressed decaf448 point.
+    #[error("invalid decaf448 point")]
     InvalidPoint,
     /// A spending/viewing scalar is zero, or its public point is the identity.
     #[error("zero spending or viewing key")]
@@ -95,7 +95,7 @@ pub struct SpendKey {
 #[derive(Clone, PartialEq, Eq, ZeroizeOnDrop)]
 pub struct ViewKey {
     #[zeroize(skip)]
-    spending: RistrettoPoint,
+    spending: DecafPoint,
     v: Scalar,
     t: Scalar,
 }
@@ -115,8 +115,8 @@ pub struct RecvKey {
 /// encryption public key with HRP `e` or `i`, each with its own checksum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReceivingAddress {
-    spending: RistrettoPoint,
-    viewing: RistrettoPoint,
+    spending: DecafPoint,
+    viewing: DecafPoint,
 }
 
 /// One clear-payment/tracking address `(S)`, with HRP `f` or `t`.
@@ -124,7 +124,7 @@ pub struct ReceivingAddress {
 /// This address does not identify or derive other addresses in the account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TrackingAddress {
-    spending: RistrettoPoint,
+    spending: DecafPoint,
 }
 
 impl SpendKey {
@@ -188,18 +188,18 @@ impl SpendKey {
         Self::from_parts(self.s + ds, self.v + dv, t)
     }
 
-    /// Serializes `(s, v, t)` as three canonical 32-byte scalars.
-    pub fn to_bytes(&self) -> [u8; 96] {
+    /// Serializes `(s, v, t)` as three canonical 56-byte scalars.
+    pub fn to_bytes(&self) -> [u8; 168] {
         join([self.s.to_bytes(), self.v.to_bytes(), self.t.to_bytes()])
     }
 
-    /// Parses exactly 96 bytes, rejecting noncanonical scalars and zero keys.
+    /// Parses exactly 168 bytes, rejecting noncanonical scalars and zero keys.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        let bytes: &[u8; 96] = bytes.try_into().map_err(|_| Error::InvalidLength)?;
+        let bytes: &[u8; 168] = bytes.try_into().map_err(|_| Error::InvalidLength)?;
         Self::from_parts(
-            scalar(&bytes[..32])?,
-            scalar(&bytes[32..64])?,
-            scalar(&bytes[64..])?,
+            scalar(&bytes[..56])?,
+            scalar(&bytes[56..112])?,
+            scalar(&bytes[112..])?,
         )
     }
 
@@ -234,8 +234,8 @@ impl ViewKey {
         Self::from_parts(self.spending + ds * G, self.v + dv, t)
     }
 
-    /// Serializes `(S, v, t)` in that order as three 32-byte elements.
-    pub fn to_bytes(&self) -> [u8; 96] {
+    /// Serializes `(S, v, t)` in that order as three 56-byte elements.
+    pub fn to_bytes(&self) -> [u8; 168] {
         join([
             self.spending.compress().to_bytes(),
             self.v.to_bytes(),
@@ -243,17 +243,17 @@ impl ViewKey {
         ])
     }
 
-    /// Parses exactly 96 bytes, validating the point and canonical scalars.
+    /// Parses exactly 168 bytes, validating the point and canonical scalars.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        let bytes: &[u8; 96] = bytes.try_into().map_err(|_| Error::InvalidLength)?;
+        let bytes: &[u8; 168] = bytes.try_into().map_err(|_| Error::InvalidLength)?;
         Self::from_parts(
-            point(&bytes[..32])?,
-            scalar(&bytes[32..64])?,
-            scalar(&bytes[64..])?,
+            point(&bytes[..56])?,
+            scalar(&bytes[56..112])?,
+            scalar(&bytes[112..])?,
         )
     }
 
-    fn from_parts(spending: RistrettoPoint, v: Scalar, t: Scalar) -> Result<Self, Error> {
+    fn from_parts(spending: DecafPoint, v: Scalar, t: Scalar) -> Result<Self, Error> {
         if spending.is_identity() || v == Scalar::ZERO {
             return Err(Error::ZeroKey);
         }
@@ -279,8 +279,8 @@ impl RecvKey {
         })
     }
 
-    /// Serializes `(S, V, t)` in that order as three 32-byte elements.
-    pub fn to_bytes(&self) -> [u8; 96] {
+    /// Serializes `(S, V, t)` in that order as three 56-byte elements.
+    pub fn to_bytes(&self) -> [u8; 168] {
         join([
             self.address.spending.compress().to_bytes(),
             self.address.viewing.compress().to_bytes(),
@@ -288,12 +288,12 @@ impl RecvKey {
         ])
     }
 
-    /// Parses exactly 96 bytes, validating both points and the derivation scalar.
+    /// Parses exactly 168 bytes, validating both points and the derivation scalar.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        let bytes: &[u8; 96] = bytes.try_into().map_err(|_| Error::InvalidLength)?;
+        let bytes: &[u8; 168] = bytes.try_into().map_err(|_| Error::InvalidLength)?;
         Ok(Self {
-            address: ReceivingAddress::from_bytes(&bytes[..64])?,
-            t: scalar(&bytes[64..])?,
+            address: ReceivingAddress::from_bytes(&bytes[..112])?,
+            t: scalar(&bytes[112..])?,
         })
     }
 }
@@ -318,7 +318,7 @@ impl ReceivingAddress {
             Network::Mainnet => ("f", "e"),
             Network::Testnet => ("t", "i"),
         };
-        if text.len() != 120 {
+        if text.len() != 196 {
             return Err(Error::InvalidLength);
         }
         // Check ASCII before splitting at a byte offset, and case across both components.
@@ -328,10 +328,10 @@ impl ReceivingAddress {
         {
             return Err(Error::InvalidEncoding);
         }
-        let (spending, viewing) = text.split_at(60);
-        let spending = encoding::decode::<32>(spending_hrp, spending)?;
-        let viewing = encoding::decode::<32>(viewing_hrp, viewing)?;
-        Self::from_bytes(&join::<64, 2>([spending, viewing]))
+        let (spending, viewing) = text.split_at(98);
+        let spending = encoding::decode::<56>(spending_hrp, spending)?;
+        let viewing = encoding::decode::<56>(viewing_hrp, viewing)?;
+        Self::from_bytes(&join::<112, 2>([spending, viewing]))
     }
 
     /// Drops the viewing public key to expose this node's clear-payment address.
@@ -342,30 +342,30 @@ impl ReceivingAddress {
     }
 
     /// Returns the public key that authorizes spending from this address.
-    pub fn spending_key(&self) -> &RistrettoPoint {
+    pub fn spending_key(&self) -> &DecafPoint {
         &self.spending
     }
 
     /// Returns the public key used to encrypt output contents to this address.
-    pub fn viewing_key(&self) -> &RistrettoPoint {
+    pub fn viewing_key(&self) -> &DecafPoint {
         &self.viewing
     }
 
-    /// Serializes `(S, V)` as two canonical compressed Ristretto points.
-    pub fn to_bytes(&self) -> [u8; 64] {
+    /// Serializes `(S, V)` as two canonical compressed decaf448 points.
+    pub fn to_bytes(&self) -> [u8; 112] {
         join([
             self.spending.compress().to_bytes(),
             self.viewing.compress().to_bytes(),
         ])
     }
 
-    /// Parses exactly 64 bytes, rejecting invalid or identity points.
+    /// Parses exactly 112 bytes, rejecting invalid or identity points.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        let bytes: &[u8; 64] = bytes.try_into().map_err(|_| Error::InvalidLength)?;
-        Self::from_parts(point(&bytes[..32])?, point(&bytes[32..])?)
+        let bytes: &[u8; 112] = bytes.try_into().map_err(|_| Error::InvalidLength)?;
+        Self::from_parts(point(&bytes[..56])?, point(&bytes[56..])?)
     }
 
-    fn from_parts(spending: RistrettoPoint, viewing: RistrettoPoint) -> Result<Self, Error> {
+    fn from_parts(spending: DecafPoint, viewing: DecafPoint) -> Result<Self, Error> {
         if spending.is_identity() || viewing.is_identity() {
             return Err(Error::ZeroKey);
         }
@@ -375,18 +375,18 @@ impl ReceivingAddress {
 
 impl TrackingAddress {
     /// Returns the public key that authorizes spending from this address.
-    pub fn spending_key(&self) -> &RistrettoPoint {
+    pub fn spending_key(&self) -> &DecafPoint {
         &self.spending
     }
 
-    /// Serializes this address as one canonical compressed Ristretto point.
-    pub fn to_bytes(&self) -> [u8; 32] {
+    /// Serializes this address as one canonical compressed decaf448 point.
+    pub fn to_bytes(&self) -> [u8; 56] {
         self.spending.compress().to_bytes()
     }
 
-    /// Parses exactly 32 bytes, rejecting invalid or identity points.
+    /// Parses exactly 56 bytes, rejecting invalid or identity points.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        if bytes.len() != 32 {
+        if bytes.len() != 56 {
             return Err(Error::InvalidLength);
         }
         let spending = point(bytes)?;
@@ -402,14 +402,14 @@ fn scalar(bytes: &[u8]) -> Result<Scalar, Error> {
     Option::from(Scalar::from_canonical_bytes(bytes)).ok_or(Error::InvalidScalar)
 }
 
-fn point(bytes: &[u8]) -> Result<RistrettoPoint, Error> {
-    CompressedRistretto(bytes.try_into().map_err(|_| Error::InvalidLength)?)
+fn point(bytes: &[u8]) -> Result<DecafPoint, Error> {
+    CompressedDecaf(bytes.try_into().map_err(|_| Error::InvalidLength)?)
         .decompress()
         .ok_or(Error::InvalidPoint)
 }
 
 fn challenge_scalar(transcript: &mut Transcript, label: &'static [u8]) -> Scalar {
-    let mut bytes = Zeroizing::new([0u8; 64]);
+    let mut bytes = Zeroizing::new([0u8; 112]);
     transcript.challenge_bytes(label, bytes.as_mut());
     Scalar::from_bytes_mod_order_wide(&bytes)
 }
@@ -438,11 +438,11 @@ fn finish_derivation(
     )
 }
 
-fn join<const N: usize, const M: usize>(parts: [[u8; 32]; M]) -> [u8; N] {
-    assert_eq!(N, 32 * M);
+fn join<const N: usize, const M: usize>(parts: [[u8; 56]; M]) -> [u8; N] {
+    assert_eq!(N, 56 * M);
     let parts = Zeroizing::new(parts);
     let mut bytes = [0u8; N];
-    for (chunk, part) in bytes.chunks_exact_mut(32).zip(parts.iter()) {
+    for (chunk, part) in bytes.chunks_exact_mut(56).zip(parts.iter()) {
         chunk.copy_from_slice(part);
     }
     bytes
@@ -486,10 +486,10 @@ macro_rules! bech32f {
     };
 }
 
-bech32f!(SpendKey, "spend", "testspend", 96);
-bech32f!(ViewKey, "view", "testview", 96);
-bech32f!(RecvKey, "recv", "testrecv", 96);
-bech32f!(TrackingAddress, "f", "t", 32);
+bech32f!(SpendKey, "spend", "testspend", 168);
+bech32f!(ViewKey, "view", "testview", 168);
+bech32f!(RecvKey, "recv", "testrecv", 168);
+bech32f!(TrackingAddress, "f", "t", 56);
 
 impl fmt::Display for ReceivingAddress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

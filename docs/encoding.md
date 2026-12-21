@@ -11,8 +11,8 @@ and transport are specified in [Cells](cells.md). VM behavior is specified in
 | --- | --- |
 | `U8 / U16 / U32 / U64`, `V128`, `[T; N]`, `^T` | [CTL type reference](../cells/ctl.md#type-reference). |
 | `Cell` | [Canonical Cell record](cells.md#canonical-cell-record). |
-| Scalar | Canonical 32-byte LE residue below the [Scalar field order](flamevm.md#scalar-values). |
-| Point / Predicate | 32-byte CompressedRistretto representation; [VM validation rules](flamevm.md#point). |
+| Scalar | Canonical 56-byte LE residue below the [Scalar field order](flamevm.md#scalar-values). |
+| Point / Predicate | 56-byte CompressedDecaf representation; [VM validation rules](flamevm.md#point). |
 | Byte blob | Dedicated zero-ref Cell containing raw bytes, without a length prefix, within the [payload limit](cells.md#limits). |
 | Trie | [Patricia Cell format](cells.md#trie); the owning schema fixes key width. |
 
@@ -53,7 +53,7 @@ struct Contract {
 }
 ```
 
-Dict keys reverse canonical Scalar bytes into 32-byte BE ordered paths.
+Dict keys reverse canonical Scalar bytes into 56-byte BE ordered paths.
 The count and sticky flags belong to the Dict, not the Trie: portable bit 0,
 droppable bit 1, copyable bit 2; other bits are invalid. New empty Dicts set all
 three bits. Decoding preserves cleared bits, including for an empty Dict: an

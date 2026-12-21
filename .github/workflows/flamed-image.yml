@@ -33,10 +33,7 @@ on:
       - 'flamewallet-ffi/**'
       - 'flamevm/**'
       - 'merkle/**'
-      - 'musig/**'
       - 'readerwriter/**'
-      - 'spacesuit/**'
-      - 'starsig/**'
       - '.github/workflows/flamed-image.yml'
   pull_request:
     branches: [ main ]
@@ -54,10 +51,7 @@ on:
       - 'flamewallet-ffi/**'
       - 'flamevm/**'
       - 'merkle/**'
-      - 'musig/**'
       - 'readerwriter/**'
-      - 'spacesuit/**'
-      - 'starsig/**'
       - '.github/workflows/flamed-image.yml'
   workflow_dispatch:
 

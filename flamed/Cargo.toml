@@ -43,7 +43,7 @@ zeroize = { version = "1", optional = true }
 # the normal build, so nothing downstream gets a genesis constructor through
 # feature unification.
 [dev-dependencies]
-curve25519-dalek = { version = "4", features = ["serde", "legacy_compatibility", "rand_core"] }
+decaf448 = { workspace = true }
 flamechain = { path = "../flamechain", features = ["devnet"] }
 flamepayments = { path = "../flamepayments" }
 rand = "0.8"

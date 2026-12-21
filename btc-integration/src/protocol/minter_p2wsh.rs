@@ -1,5 +1,5 @@
 use corepc_client::bitcoin::hashes::{Hash, sha256};
-use curve25519_dalek::ristretto::CompressedRistretto;
+use decaf448::decaf::CompressedDecaf;
 use flamevm::Predicate;
 
 /// SHA-256 hash of the complete P2WSH witness script used by a Minter.
@@ -36,7 +36,7 @@ impl From<MinterP2wsh> for [u8; 32] {
 }
 
 pub fn parse_predicate(bytes: &[u8]) -> Option<Predicate> {
-    let compressed = CompressedRistretto(bytes.try_into().ok()?);
+    let compressed = CompressedDecaf(bytes.try_into().ok()?);
     compressed.decompress()?;
     Some(Predicate::opaque(compressed))
 }

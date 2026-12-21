@@ -38,12 +38,12 @@ async fn query_actor_is_bounded_pinned_and_returns_only_data() {
     let child = Cell::new(vec![42; 256], vec![]).unwrap();
     let graph = Cell::new(vec![17], vec![child.into()]).unwrap();
     let records = Dict::from_values(vec![
-        Value::Point(flamevm::Point::from_bytes([7; 32])),
+        Value::Point(flamevm::Point::from_bytes([7; 56])),
         Value::Dict(Dict::from_values(vec![Value::Cell(graph.clone().into())])),
     ]);
     let values = [
         Value::Scalar(flamevm::Scalar::from(42u64)),
-        Value::Point(flamevm::Point::from_bytes([7; 32])),
+        Value::Point(flamevm::Point::from_bytes([7; 56])),
         Value::Cell(graph.into()),
         Value::Dict(Dict::new()),
         Value::Dict(records),
@@ -202,7 +202,7 @@ fn query_actor_rejects_invalid_and_expanding_dict_envelopes() {
     use flamevm::{CellBuilder, CellError, Scalar, Trie};
 
     fn dict_cell(values: &[Cell], flags: u8) -> Cell {
-        let mut trie = Trie::new(32).unwrap();
+        let mut trie = Trie::new(56).unwrap();
         for (index, value) in values.iter().enumerate() {
             let mut key = Scalar::from(index as u64).to_bytes();
             key.reverse();

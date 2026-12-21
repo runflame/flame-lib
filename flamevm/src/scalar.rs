@@ -1,4 +1,4 @@
-//! Canonical Ristretto scalars, with arithmetic modulo the group order ℓ.
+//! Canonical decaf448 scalars, with arithmetic modulo the group order ℓ.
 //!
 //! Encoding, equality, and ordering use the unsigned representative in [0, ℓ).
 //! Only the explicitly centered helpers interpret residues above (ℓ − 1) / 2
@@ -8,8 +8,14 @@
 use core::cmp::Ordering;
 use core::ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
-use curve25519_dalek::scalar::Scalar as DalekScalar;
+use decaf448::scalar::Scalar as DalekScalar;
 use spacesuit::SignedInteger;
+
+/// How many bytes a scalar takes: the order ℓ of decaf448 has 446 bits.
+pub const SCALAR_LEN: usize = 56;
+
+/// The 64-bit limbs of the long division: 448 bits.
+const LIMBS: usize = SCALAR_LEN / 8;
 
 /// A canonical little-endian scalar in [0, ℓ).
 ///
@@ -17,35 +23,37 @@ use spacesuit::SignedInteger;
 /// `Scalar::from(-1i64)` sorts after every other scalar.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Scalar {
-    bytes: [u8; 32],
+    bytes: [u8; SCALAR_LEN],
 }
 
 impl Scalar {
     /// The additive identity.
-    pub const ZERO: Self = Self { bytes: [0u8; 32] };
+    pub const ZERO: Self = Self {
+        bytes: [0u8; SCALAR_LEN],
+    };
 
     /// The multiplicative identity.
     pub const ONE: Self = Self {
         bytes: {
-            let mut bytes = [0u8; 32];
+            let mut bytes = [0u8; SCALAR_LEN];
             bytes[0] = 1;
             bytes
         },
     };
 
     /// Decodes a canonical little-endian scalar, rejecting integers ≥ ℓ.
-    pub fn from_bytes(bytes: [u8; 32]) -> Option<Self> {
+    pub fn from_bytes(bytes: [u8; SCALAR_LEN]) -> Option<Self> {
         Option::<DalekScalar>::from(DalekScalar::from_canonical_bytes(bytes))?;
         Some(Self { bytes })
     }
 
     /// Returns the canonical little-endian encoding.
-    pub fn to_bytes(self) -> [u8; 32] {
+    pub fn to_bytes(self) -> [u8; SCALAR_LEN] {
         self.bytes
     }
 
     /// Borrows the canonical little-endian encoding.
-    pub fn as_bytes(&self) -> &[u8; 32] {
+    pub fn as_bytes(&self) -> &[u8; SCALAR_LEN] {
         &self.bytes
     }
 
@@ -56,7 +64,7 @@ impl Scalar {
 
     /// Returns whether this is the additive identity.
     pub fn is_zero(&self) -> bool {
-        self.bytes == [0u8; 32]
+        self.bytes == [0u8; SCALAR_LEN]
     }
 
     /// Returns the unsigned representative if it fits in `u64`.
@@ -105,7 +113,7 @@ impl Scalar {
         if other.is_zero() {
             return None;
         }
-        let (q, r) = divmod_u256(
+        let (q, r) = divmod(
             bytes_to_limbs(self.centered_abs().to_bytes()),
             bytes_to_limbs(other.centered_abs().to_bytes()),
         );
@@ -190,7 +198,7 @@ impl From<u64> for Scalar {
 
 impl From<u128> for Scalar {
     fn from(value: u128) -> Self {
-        let mut bytes = [0u8; 32];
+        let mut bytes = [0u8; SCALAR_LEN];
         bytes[..16].copy_from_slice(&value.to_le_bytes());
         Self { bytes }
     }
@@ -215,9 +223,9 @@ impl From<i128> for Scalar {
 
 impl From<DalekScalar> for Scalar {
     fn from(value: DalekScalar) -> Self {
-        // Dalek's legacy `from_bits` can produce noncanonical encodings.
+        // Every decaf448 scalar is canonical.
         Self {
-            bytes: DalekScalar::from_bytes_mod_order(value.to_bytes()).to_bytes(),
+            bytes: value.to_bytes(),
         }
     }
 }
@@ -234,10 +242,10 @@ impl From<SignedInteger> for Scalar {
     }
 }
 
-// Unsigned long division over four little-endian limbs. The centered operand
-// magnitudes are at most H < 2²⁵², so shifting the remainder cannot overflow.
-fn bytes_to_limbs(bytes: [u8; 32]) -> [u64; 4] {
-    let mut limbs = [0u64; 4];
+// Unsigned long division over little-endian limbs. The centered operand
+// magnitudes are at most H < 2⁴⁴⁵, so shifting the remainder cannot overflow.
+fn bytes_to_limbs(bytes: [u8; SCALAR_LEN]) -> [u64; LIMBS] {
+    let mut limbs = [0u64; LIMBS];
     for (i, chunk) in bytes.chunks_exact(8).enumerate() {
         let mut buf = [0u8; 8];
         buf.copy_from_slice(chunk);
@@ -246,16 +254,16 @@ fn bytes_to_limbs(bytes: [u8; 32]) -> [u64; 4] {
     limbs
 }
 
-fn limbs_to_bytes(limbs: [u64; 4]) -> [u8; 32] {
-    let mut bytes = [0u8; 32];
+fn limbs_to_bytes(limbs: [u64; LIMBS]) -> [u8; SCALAR_LEN] {
+    let mut bytes = [0u8; SCALAR_LEN];
     for (i, &limb) in limbs.iter().enumerate() {
         bytes[i * 8..(i + 1) * 8].copy_from_slice(&limb.to_le_bytes());
     }
     bytes
 }
 
-fn ge_u256(a: &[u64; 4], b: &[u64; 4]) -> bool {
-    for i in (0..4).rev() {
+fn ge(a: &[u64; LIMBS], b: &[u64; LIMBS]) -> bool {
+    for i in (0..LIMBS).rev() {
         if a[i] != b[i] {
             return a[i] > b[i];
         }
@@ -263,9 +271,9 @@ fn ge_u256(a: &[u64; 4], b: &[u64; 4]) -> bool {
     true
 }
 
-fn sub_in_place_u256(a: &mut [u64; 4], b: &[u64; 4]) {
+fn sub_in_place(a: &mut [u64; LIMBS], b: &[u64; LIMBS]) {
     let mut borrow: u64 = 0;
-    for i in 0..4 {
+    for i in 0..LIMBS {
         let (t1, b1) = a[i].overflowing_sub(b[i]);
         let (t2, b2) = t1.overflowing_sub(borrow);
         a[i] = t2;
@@ -275,12 +283,12 @@ fn sub_in_place_u256(a: &mut [u64; 4], b: &[u64; 4]) {
     }
 }
 
-/// Unsigned 256-bit divmod by shift-and-subtract long division.
-/// Precondition: `d != [0; 4]`.
-fn divmod_u256(n: [u64; 4], d: [u64; 4]) -> ([u64; 4], [u64; 4]) {
-    let mut q = [0u64; 4];
-    let mut r = [0u64; 4];
-    for i in (0..256).rev() {
+/// Unsigned 448-bit divmod by shift-and-subtract long division.
+/// Precondition: `d` is not zero.
+fn divmod(n: [u64; LIMBS], d: [u64; LIMBS]) -> ([u64; LIMBS], [u64; LIMBS]) {
+    let mut q = [0u64; LIMBS];
+    let mut r = [0u64; LIMBS];
+    for i in (0..LIMBS * 64).rev() {
         // r <<= 1
         let mut carry = 0u64;
         for limb in &mut r {
@@ -291,8 +299,8 @@ fn divmod_u256(n: [u64; 4], d: [u64; 4]) -> ([u64; 4], [u64; 4]) {
         // r |= bit i of n
         r[0] |= (n[i >> 6] >> (i & 63)) & 1;
         // if r >= d: r -= d; set bit i of q
-        if ge_u256(&r, &d) {
-            sub_in_place_u256(&mut r, &d);
+        if ge(&r, &d) {
+            sub_in_place(&mut r, &d);
             q[i >> 6] |= 1u64 << (i & 63);
         }
     }
@@ -320,9 +328,9 @@ mod tests {
         assert!(Scalar::from_bytes(order).is_none());
         order[0] += 1;
         assert!(Scalar::from_bytes(order).is_none());
-        assert!(Scalar::from_bytes([0xff; 32]).is_none());
+        assert!(Scalar::from_bytes([0xff; SCALAR_LEN]).is_none());
         let mut out_of_range = Scalar::ONE.to_bytes();
-        out_of_range[31] |= 0x80;
+        out_of_range[SCALAR_LEN - 1] |= 0x80;
         assert!(Scalar::from_bytes(out_of_range).is_none());
 
         assert_eq!(Scalar::from(u64::MAX).to_u64(), Some(u64::MAX));
@@ -345,18 +353,6 @@ mod tests {
         ] {
             assert_eq!(Scalar::from(value).to_dalek(), DalekScalar::from(value));
         }
-    }
-
-    #[test]
-    #[allow(deprecated)]
-    fn legacy_dalek_input_is_canonicalized() {
-        let legacy = DalekScalar::from_bits([0xff; 32]);
-        let value = Scalar::from(legacy);
-        assert_eq!(Scalar::from_bytes(value.to_bytes()), Some(value));
-        assert_eq!(
-            value.to_dalek(),
-            DalekScalar::from_bytes_mod_order(legacy.to_bytes())
-        );
     }
 
     #[test]
@@ -399,7 +395,7 @@ mod tests {
             centered_max(),
             -centered_max(),
             Scalar::from(u128::MAX),
-            Scalar::from(DalekScalar::from_bytes_mod_order([0x55; 32])),
+            Scalar::from(DalekScalar::from_bytes_mod_order([0x55; SCALAR_LEN])),
         ];
         for a in values {
             assert_eq!(a + -a, Scalar::ZERO);
@@ -467,14 +463,17 @@ mod tests {
         assert_eq!((-h).div_rem(h), Some((-Scalar::ONE, Scalar::ZERO)));
         assert_eq!(h.div_rem(-h), Some((-Scalar::ONE, Scalar::ZERO)));
 
-        let mut numerator = [0u8; 32];
-        numerator[30] = 1; // 2^240 + 123.
+        let mut numerator = [0u8; SCALAR_LEN];
+        numerator[54] = 1; // 2^432 + 123, above any 256-bit magnitude.
         numerator[0] = 123;
         let n = Scalar::from_bytes(numerator).unwrap();
         let d = Scalar::from(u128::MAX) + Scalar::ONE; // 2^128.
         assert_eq!(
             n.div_rem(d),
-            Some((Scalar::from(1u128 << 112), Scalar::from(123u64)))
+            Some((
+                Scalar::from(1u128 << 120) * Scalar::from(1u128 << 120) * Scalar::from(1u128 << 64),
+                Scalar::from(123u64)
+            ))
         );
         for n in [h, -h, n, -n] {
             for d in [h, -h, d, -d, Scalar::from(7i64), Scalar::from(-3i64)] {

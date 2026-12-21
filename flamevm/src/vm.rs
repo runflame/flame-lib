@@ -9,8 +9,8 @@ use cells::{
 };
 use core::convert::{TryFrom, TryInto};
 use core::mem;
-use curve25519_dalek::ristretto::CompressedRistretto;
-use curve25519_dalek::scalar::Scalar as DalekScalar;
+use decaf448::decaf::CompressedDecaf;
+use decaf448::scalar::Scalar as DalekScalar;
 use merlin::Transcript;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -18,13 +18,15 @@ use std::{
 };
 
 use crate::actor::{empty_state, ActorAddress, ActorID, ActorRegistry};
-use crate::cell_value::array32;
+use crate::cell_value::{array32, point_bytes};
 use crate::constraints::Commitment;
 use crate::contract::{Contract, ContractID, Predicate};
+use crate::crypto::POINT_LEN;
 use crate::errors::VMError;
 use crate::fees::CheckedFee;
 use crate::message::Message;
 use crate::ops::Instruction;
+use crate::scalar::SCALAR_LEN;
 use crate::script::{Program, Script, ScriptBuilder};
 use crate::token::{flavor_from_actor, flavor_from_predicate, FLAME_FLAVOR};
 use crate::tx::TxHeader;
@@ -98,13 +100,13 @@ impl CellDecode for Anchor {
 #[derive(Clone, Debug)]
 pub enum DeferredSig {
     TxBound {
-        verification_key: CompressedRistretto,
+        verification_key: CompressedDecaf,
         contract_id: ContractID,
     },
     Explicit {
-        verification_key: CompressedRistretto,
+        verification_key: CompressedDecaf,
         message: Vec<u8>,
-        signature: [u8; 64],
+        signature: [u8; crate::SIGNATURE_LEN],
     },
 }
 
@@ -153,7 +155,7 @@ pub trait Delegate {
     fn commit_variable(
         &mut self,
         commitment: &Commitment,
-    ) -> Result<(CompressedRistretto, r1cs::Variable), VMError>;
+    ) -> Result<(CompressedDecaf, r1cs::Variable), VMError>;
 }
 
 /// No-op [`Delegate`] used by internal-context steps. CS opcodes
@@ -173,7 +175,7 @@ impl Delegate for InternalDelegate {
     fn commit_variable(
         &mut self,
         _commitment: &Commitment,
-    ) -> Result<(CompressedRistretto, r1cs::Variable), VMError> {
+    ) -> Result<(CompressedDecaf, r1cs::Variable), VMError> {
         unreachable!("InternalDelegate::commit_variable — commit/expr/mix are external-only")
     }
 }
@@ -751,7 +753,14 @@ pub fn query_actor(
         let mut frame = CallFrame::from_cell(program, CallKind::QueryRoot { actor }, gas_limit)?;
         frame.charge_gas(initial_gas)?;
         // Queries have no transaction header; header-reading opcodes are forbidden.
-        let mut vm = VM::new(TxHeader { version: 0, locktime: 0 }, frame).with_cells(cells)?;
+        let mut vm = VM::new(
+            TxHeader {
+                version: 0,
+                locktime: 0,
+            },
+            frame,
+        )
+        .with_cells(cells)?;
         vm.txlog.clear();
         vm.block_height = block.height;
         vm.resolved_cells = resolved_cells;
@@ -1028,8 +1037,8 @@ impl VM {
         if initial_gas > gas_limit {
             return Err(VMError::OutOfGas);
         }
-        let mut frame = CallFrame::from_cell(root, CallKind::ExternalRoot, gas_limit)?
-            .with_readwrite(true);
+        let mut frame =
+            CallFrame::from_cell(root, CallKind::ExternalRoot, gas_limit)?.with_readwrite(true);
         frame.instructions = private_scripts
             .get(&frame.entry_program.as_ref().unwrap().id())
             .cloned();
@@ -1055,8 +1064,8 @@ impl VM {
         if initial_gas > gas_limit {
             return Err(VMError::OutOfGas);
         }
-        let mut frame = CallFrame::from_cell(program, CallKind::ExternalRoot, gas_limit)?
-            .with_readwrite(true);
+        let mut frame =
+            CallFrame::from_cell(program, CallKind::ExternalRoot, gas_limit)?.with_readwrite(true);
         frame.charge_gas(initial_gas)?;
         let mut vm = Self::new(header, frame).with_cells(Arc::new(cells.clone()))?;
         while vm.step_external(delegate)? {}
@@ -1267,7 +1276,7 @@ impl VM {
                 let root = cells::read_cell(&mut reader, &cell)?;
                 Ok(Value::Cell(root.load_graph_scoped(&mut reader)?.into()))
             }
-            Value::Point(point) => Ok(Value::Point(Point::Opaque(CompressedRistretto(
+            Value::Point(point) => Ok(Value::Point(Point::Opaque(CompressedDecaf(
                 point.to_bytes(),
             )))),
             value => Ok(value),
@@ -1500,11 +1509,28 @@ impl VM {
             return self.finish_call(registry);
         };
         use Instruction as I;
-        if !self.current_call.readwrite && matches!(instr,
-            I::Input | I::Contract | I::Output | I::Open | I::Signcall | I::Signtx
-            | I::Send | I::Log | I::IssuePriv | I::IssuePub | I::Retire | I::Fee
-            | I::Setcode | I::AddStorage | I::Timelock | I::Version | I::Anchor
-        ) {
+        if !self.current_call.readwrite
+            && matches!(
+                instr,
+                I::Input
+                    | I::Contract
+                    | I::Output
+                    | I::Open
+                    | I::Signcall
+                    | I::Signtx
+                    | I::Send
+                    | I::Log
+                    | I::IssuePriv
+                    | I::IssuePub
+                    | I::Retire
+                    | I::Fee
+                    | I::Setcode
+                    | I::AddStorage
+                    | I::Timelock
+                    | I::Version
+                    | I::Anchor
+            )
+        {
             return Err(VMError::ReadOnlyViolation);
         }
         match instr {
@@ -1568,17 +1594,17 @@ impl VM {
                 Ok(())
             }
             I::ReadUint => {
-                let n = self.pop_byte_count(32)?;
+                let n = self.pop_byte_count(SCALAR_LEN)?;
                 self.op_read_uint(n)
             }
-            I::ReadScalar => self.op_read_uint(32),
+            I::ReadScalar => self.op_read_uint(SCALAR_LEN),
             I::ReadBytes => self.op_read_bytes(),
             I::ReadPoint => self.op_read_point(),
             I::WriteUint => {
-                let n = self.pop_byte_count(32)?;
+                let n = self.pop_byte_count(SCALAR_LEN)?;
                 self.op_write_uint(n)
             }
-            I::WriteScalar => self.op_write_uint(32),
+            I::WriteScalar => self.op_write_uint(SCALAR_LEN),
             I::WritePoint => self.op_write_point(),
             I::WriteRef => self.op_write_ref(),
             I::AppendBytes => self.op_append_bytes(),
@@ -1598,7 +1624,7 @@ impl VM {
             I::Add => self.op_add(delegate),
             I::Mul => self.op_mul(delegate),
             I::DivMod => self.op_divmod(),
-            I::Mod252 => self.op_mod252(),
+            I::Mod446 => self.op_mod446(),
             I::Not => self.op_not(delegate),
             I::And => self.op_and(delegate),
             I::Or => self.op_or(delegate),
@@ -2055,13 +2081,13 @@ impl VM {
 
     fn pop_commitment(&mut self) -> Result<Commitment, VMError> {
         let (source, witness) = self.pop_annotated_bytes()?;
-        let bytes = array32(source.byte_payload()?).ok_or(VMError::TypeNotPoint)?;
+        let bytes = point_bytes(source.byte_payload()?).ok_or(VMError::TypeNotPoint)?;
         if let Some(witness) = witness {
             if let crate::CellWitness::Point(Point::Commitment(commitment)) = witness.as_ref() {
                 return Ok(commitment.as_ref().clone());
             }
         }
-        Ok(Commitment::Closed(CompressedRistretto(bytes)))
+        Ok(Commitment::Closed(CompressedDecaf(bytes)))
     }
 
     /// Append a cached hash at an explicit level, without loading the Cell body.
@@ -2152,8 +2178,11 @@ impl VM {
         let prev = dict
             .insert_resolved(k, v, &mut self.resolver())
             .map_err(|(error, _value)| VMError::from(error))?;
-        let prev = if native { prev } else {
-            prev.map(|value| self.restore_private_value(value)).transpose()?
+        let prev = if native {
+            prev
+        } else {
+            prev.map(|value| self.restore_private_value(value))
+                .transpose()?
         };
         self.push_value(Value::Dict(dict));
         match prev {
@@ -2180,7 +2209,11 @@ impl VM {
         let v = dict
             .remove_resolved(&k, &mut self.resolver())?
             .ok_or(VMError::DictKeyNotFound)?;
-        let v = if native { v } else { self.restore_private_value(v)? };
+        let v = if native {
+            v
+        } else {
+            self.restore_private_value(v)?
+        };
         self.push_value(Value::Dict(dict));
         self.push_value(Value::Scalar(k));
         self.push_value(v);
@@ -2197,8 +2230,11 @@ impl VM {
             self.current_call.charge_gas(dict.native_access_gas())?;
         }
         let v = dict.remove_resolved(&k, &mut self.resolver())?;
-        let v = if native { v } else {
-            v.map(|value| self.restore_private_value(value)).transpose()?
+        let v = if native {
+            v
+        } else {
+            v.map(|value| self.restore_private_value(value))
+                .transpose()?
         };
         self.push_value(Value::Dict(dict));
         self.push_optional_value(v);
@@ -2222,7 +2258,11 @@ impl VM {
                 }
                 self.current_call.charge_gas(v.clone_gas())?;
                 let copied = v.try_clone()?;
-                Some(if native { copied } else { self.restore_private_value(copied)? })
+                Some(if native {
+                    copied
+                } else {
+                    self.restore_private_value(copied)?
+                })
             }
             None => None,
         };
@@ -2352,7 +2392,7 @@ impl VM {
     /// Short/noncanonical input leaves the cursor unchanged and returns zero.
     fn op_read_uint(&mut self, count: usize) -> Result<(), VMError> {
         let mut slice = self.pop_value()?.into_slice()?;
-        let mut bytes = [0; 32];
+        let mut bytes = [0; SCALAR_LEN];
         let value = if slice.remaining_bytes() >= count {
             bytes[..count].copy_from_slice(&slice.bytes()[..count]);
             Scalar::from_bytes(bytes)
@@ -2395,13 +2435,13 @@ impl VM {
 
     fn op_read_point(&mut self) -> Result<(), VMError> {
         let mut slice = self.pop_value()?.into_slice()?;
-        if slice.remaining_bytes() < 32 {
+        if slice.remaining_bytes() < POINT_LEN {
             self.push_value(Value::Slice(slice));
             self.push_value(Value::Scalar(Scalar::ZERO));
             return Ok(());
         }
-        let point = Point::from_bytes(array32(&slice.bytes()[..32]).unwrap());
-        slice.advance_bytes(32);
+        let point = Point::from_bytes(point_bytes(&slice.bytes()[..POINT_LEN]).unwrap());
+        slice.advance_bytes(POINT_LEN);
         self.push_value(Value::Slice(slice));
         self.push_value(Value::Point(point));
         self.push_value(Value::Scalar(Scalar::ONE));
@@ -2411,10 +2451,10 @@ impl VM {
     fn op_write_point(&mut self) -> Result<(), VMError> {
         let point = self.pop_value()?.to_point()?;
         let mut builder = self.pop_value()?.into_builder()?;
-        if builder.remaining_bytes() < 32 {
+        if builder.remaining_bytes() < POINT_LEN {
             return Err(CellError::PayloadCapacity.into());
         }
-        self.charge_alloc_bytes(32)?;
+        self.charge_alloc_bytes(POINT_LEN)?;
         builder.store_bytes(&point.to_bytes())?;
         self.push_value(Value::Builder(builder));
         Ok(())
@@ -2671,14 +2711,14 @@ impl VM {
         Ok(())
     }
 
-    /// Reduce up to 64 little-endian bytes to a Scalar; no implicit graph traversal.
-    fn op_mod252(&mut self) -> Result<(), VMError> {
+    /// Reduce up to 112 little-endian bytes to a Scalar; no implicit graph traversal.
+    fn op_mod446(&mut self) -> Result<(), VMError> {
         let source = self.pop_byte_source()?;
         let bytes = source.byte_payload()?;
-        if bytes.len() > 64 {
+        if bytes.len() > 112 {
             return Err(VMError::BytesTooLongForModReduction);
         }
-        let mut buf = [0u8; 64];
+        let mut buf = [0u8; 112];
         buf[..bytes.len()].copy_from_slice(bytes);
         let scalar = DalekScalar::from_bytes_mod_order_wide(&buf);
         self.push_value(Value::Scalar(Scalar::from(scalar)));
@@ -2781,9 +2821,9 @@ impl VM {
                 self.current_call.charge_gas(
                     msm_verify_gas(terms.len())? - GAS_PER_INSTRUCTION - terms.len() as u64,
                 )?;
-                let scalars: Vec<curve25519_dalek::scalar::Scalar> =
+                let scalars: Vec<decaf448::scalar::Scalar> =
                     terms.iter().map(|(s, _)| *s).collect();
-                let points: Vec<Option<curve25519_dalek::ristretto::RistrettoPoint>> =
+                let points: Vec<Option<decaf448::decaf::DecafPoint>> =
                     terms.iter().map(|(_, p)| p.decompress()).collect();
                 // basepoint_scalar = 0: no contribution from the
                 // basepoint; the entire MSM must sum to identity.
@@ -2796,7 +2836,7 @@ impl VM {
                 // restoring on call failure (see `fail_current_call`).
                 musig::BatchVerification::append(
                     delegate.batch_verifier(),
-                    curve25519_dalek::scalar::Scalar::ZERO,
+                    decaf448::scalar::Scalar::ZERO,
                     scalars,
                     points,
                 );
@@ -2865,7 +2905,11 @@ impl VM {
         }
 
         self.validate_actor_call_storage(registry.as_deref())?;
-        let mut result = self.current_call.stack.pop().expect("one result checked above");
+        let mut result = self
+            .current_call
+            .stack
+            .pop()
+            .expect("one result checked above");
         if !self.current_call.readwrite {
             result = self.query_value(result)?;
         }
@@ -2899,9 +2943,9 @@ impl VM {
         Ok(())
     }
 
-    fn pop_bytes_32(&mut self) -> Result<[u8; 32], VMError> {
+    fn pop_point_bytes(&mut self) -> Result<[u8; POINT_LEN], VMError> {
         let source = self.pop_byte_source()?;
-        array32(source.byte_payload()?).ok_or(VMError::MalformedAddress)
+        point_bytes(source.byte_payload()?).ok_or(VMError::MalformedAddress)
     }
 
     fn push_bytes(&mut self, bytes: &[u8]) -> Result<(), VMError> {
@@ -3140,7 +3184,7 @@ impl VM {
     /// _pred tag_ **issueprivflv** → _int_
     ///
     /// Consumer-side helper for `issuepriv`: pops `tag` (Cell/Slice/Builder) and
-    /// `pred` (Cell/Slice/Builder, exactly 32 bytes — a compressed Ristretto
+    /// `pred` (Cell/Slice/Builder, exactly 56 bytes — a compressed decaf448
     /// predicate point), pushes `flavor_from_predicate(pred, tag)` as
     /// `Scalar`. Pure helper: no CS, no txlog effect, no
     /// predicate-context requirement. Use to recompute and verify a
@@ -3149,8 +3193,8 @@ impl VM {
     fn op_issueprivflv(&mut self) -> Result<(), VMError> {
         let tag = self.pop_byte_source()?;
         let pred = self.pop_byte_source()?;
-        let bytes = array32(pred.byte_payload()?).ok_or(VMError::IndexOutOfRange)?;
-        let predicate = Predicate::opaque(curve25519_dalek::ristretto::CompressedRistretto(bytes));
+        let bytes = point_bytes(pred.byte_payload()?).ok_or(VMError::IndexOutOfRange)?;
+        let predicate = Predicate::opaque(decaf448::decaf::CompressedDecaf(bytes));
         let flv = flavor_from_predicate(&predicate, tag.byte_payload()?);
         self.push_value(Value::Scalar(flv));
         Ok(())
@@ -3330,7 +3374,7 @@ impl VM {
         };
         let root = cells::read_cell(&mut self.resolver(), &program_value)?;
         let contract = self.pop_value()?.to_contract()?;
-        let sig: [u8; 64] = signature_bytes
+        let sig: [u8; crate::SIGNATURE_LEN] = signature_bytes
             .byte_payload()?
             .try_into()
             .map_err(|_| VMError::BadSignatureBytes)?;
@@ -3407,12 +3451,12 @@ impl VM {
             return Err(VMError::CallDepthExceeded);
         }
         self.charge_alloc_items(2)?;
-        let clone_gas = 1u64.saturating_add(contract.clone_gas()).saturating_add(arg.clone_gas());
+        let clone_gas = 1u64
+            .saturating_add(contract.clone_gas())
+            .saturating_add(arg.clone_gas());
         self.current_call.charge_gas(clone_gas)?;
-        self.current_call.snap_failure_values = vec![
-            Value::Contract(Box::new(contract.clone())),
-            arg.clone(),
-        ];
+        self.current_call.snap_failure_values =
+            vec![Value::Contract(Box::new(contract.clone())), arg.clone()];
         let external_context = self.is_external();
         let caller_id = self.current_call.kind.actor().map(ActorID::to_hash);
         let mut frame = CallFrame::from_code(
@@ -3426,8 +3470,7 @@ impl VM {
         )
         .with_readwrite(self.current_call.readwrite)
         .with_anchor(child_anchor);
-        frame.gas_used = alloc_byte_gas(code_bytes)?
-            .saturating_add(alloc_item_gas(2)?);
+        frame.gas_used = alloc_byte_gas(code_bytes)?.saturating_add(alloc_item_gas(2)?);
         self.current_call.charge_gas(gas)?;
         frame.stack.push(contract.into_payload());
         frame.stack.push(arg);
@@ -3459,9 +3502,8 @@ impl VM {
             .to_scalar()?
             .to_u64()
             .ok_or(VMError::InvalidBitrange)?;
-        let refund_predicate = Predicate::opaque(curve25519_dalek::ristretto::CompressedRistretto(
-            self.pop_bytes_32()?,
-        ));
+        let refund_predicate =
+            Predicate::opaque(decaf448::decaf::CompressedDecaf(self.pop_point_bytes()?));
         let arg = self.pop_value()?;
 
         if !arg.is_portable() {
@@ -3469,8 +3511,8 @@ impl VM {
         }
         self.charge_value_encoding(&arg, 4)?;
         self.current_call.charge_gas(arg.clone_gas())?;
-        if let ActorAddress::Init { ctor: witness }
-        | ActorAddress::Restore { state: witness, .. } = &mut target
+        if let ActorAddress::Init { ctor: witness } | ActorAddress::Restore { state: witness, .. } =
+            &mut target
         {
             let mut reader = CodeCells(self.resolver());
             match cells::read_cell(&mut reader, witness)
@@ -3675,7 +3717,10 @@ impl VM {
             return Err(VMError::NonPortableInState);
         }
         if !self.current_call.readwrite {
-            let expected = self.current_call.query_state.ok_or(VMError::SaveWithoutLoad)?;
+            let expected = self
+                .current_call
+                .query_state
+                .ok_or(VMError::SaveWithoutLoad)?;
             // The commitment comparison and registry save both encode the state.
             self.charge_value_encoding(&state, 2)?;
             if state.to_cell()?.id() != expected {
@@ -3919,7 +3964,7 @@ impl VM {
     /// Consume a Scalar or Variable to produce a constant or one-term Expression.
     fn op_expr<D: Delegate>(&mut self, delegate: &mut D) -> Result<(), VMError> {
         self.require_external()?;
-        use curve25519_dalek::scalar::Scalar as DalekScalar;
+        use decaf448::scalar::Scalar as DalekScalar;
         let (r1cs_var, witness) = match self.pop_value()? {
             Value::Scalar(scalar) => {
                 self.push_value(Value::Expression(Expression::constant(scalar)));
@@ -4113,8 +4158,8 @@ impl VM {
         }
         let qty_u64 = qty.to_u64().ok_or(VMError::FeeTooHigh)?;
         self.total_fee.add(qty_u64)?;
-        let qty_scalar: curve25519_dalek::scalar::Scalar = qty.into();
-        let flv_scalar: curve25519_dalek::scalar::Scalar = FLAME_FLAVOR.into();
+        let qty_scalar: decaf448::scalar::Scalar = qty.into();
+        let flv_scalar: decaf448::scalar::Scalar = FLAME_FLAVOR.into();
         let q_var = delegate
             .cs()
             .allocate(Some(-qty_scalar))
@@ -4363,13 +4408,22 @@ mod cell_execution_tests {
         let gas = nested.encoding_gas().unwrap();
         assert!(gas > costs.iter().sum());
         vm.current_call.gas_limit = vm.current_call.gas_used + gas - 1;
-        assert!(matches!(vm.charge_value_encoding(&nested, 1), Err(VMError::OutOfGas)));
+        assert!(matches!(
+            vm.charge_value_encoding(&nested, 1),
+            Err(VMError::OutOfGas)
+        ));
     }
 
     #[test]
     fn native_dictionary_nesting_is_bounded_before_clone_or_serialization() {
         let frame = CallFrame::new(Vec::new(), CallKind::ExternalRoot, 10_000);
-        let mut vm = VM::new(TxHeader { version: 1, locktime: 0 }, frame);
+        let mut vm = VM::new(
+            TxHeader {
+                version: 1,
+                locktime: 0,
+            },
+            frame,
+        );
         vm.push_value(Value::Scalar(Scalar::ONE));
         for _ in 0..256 {
             vm.push_value(Value::Scalar(Scalar::ZERO));
@@ -4378,7 +4432,10 @@ mod cell_execution_tests {
         }
         vm.push_value(Value::Scalar(Scalar::ZERO));
         vm.push_value(Value::Scalar(Scalar::ONE));
-        assert!(matches!(vm.op_dict(), Err(VMError::Cell(CellError::LimitExceeded))));
+        assert!(matches!(
+            vm.op_dict(),
+            Err(VMError::Cell(CellError::LimitExceeded))
+        ));
         assert!(vm.current_call.gas_used < vm.current_call.gas_limit);
     }
 
@@ -4434,7 +4491,13 @@ mod cell_execution_tests {
         let mut costs = Vec::new();
         for dict in [native.clone(), native, backed] {
             let frame = CallFrame::new(Vec::new(), CallKind::ExternalRoot, 100_000);
-            let mut vm = VM::new(TxHeader { version: 1, locktime: 0 }, frame);
+            let mut vm = VM::new(
+                TxHeader {
+                    version: 1,
+                    locktime: 0,
+                },
+                frame,
+            );
             vm.push_value(Value::Dict(dict));
             for _ in 0..2 {
                 vm.push_value(Value::Scalar(Scalar::ZERO));
@@ -4442,7 +4505,9 @@ mod cell_execution_tests {
                 vm.op_getdup().unwrap();
                 costs.push(vm.current_call.gas_used - before);
                 assert!(matches!(vm.pop_value().unwrap(), Value::Scalar(n) if n == Scalar::ONE));
-                assert!(matches!(vm.pop_value().unwrap(), Value::Scalar(n) if n == Scalar::from(7u64)));
+                assert!(
+                    matches!(vm.pop_value().unwrap(), Value::Scalar(n) if n == Scalar::from(7u64))
+                );
             }
         }
         assert_eq!(&costs[..4], &[3; 4]);
@@ -4664,7 +4729,13 @@ mod cell_execution_tests {
         assert_ne!(cell.id(), pruned.id());
         for _ in 0..2 {
             let frame = CallFrame::new(Vec::new(), CallKind::ExternalRoot, 10_000);
-            let mut vm = VM::new(TxHeader { version: 1, locktime: 0 }, frame);
+            let mut vm = VM::new(
+                TxHeader {
+                    version: 1,
+                    locktime: 0,
+                },
+                frame,
+            );
             let mut costs = Vec::new();
             for body in [&cell, &same, &pruned, &pruned] {
                 let before = vm.current_call.gas_used;
@@ -4717,7 +4788,14 @@ mod cell_execution_tests {
         let empty = CellIndex::new();
         for (id, limit, expected) in [
             (cell.id(), 130, CellError::ResourceExhausted),
-            ([9; 32], 1000, CellError::CellHashMismatch { expected: [9; 32], actual: cell.id() }),
+            (
+                [9; 32],
+                1000,
+                CellError::CellHashMismatch {
+                    expected: [9; 32],
+                    actual: cell.id(),
+                },
+            ),
         ] {
             let mut gas = 0;
             let mut resolved_cells = BTreeSet::new();

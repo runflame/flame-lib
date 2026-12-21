@@ -76,7 +76,7 @@ fn eq_pushes_zero_for_distinct_ints() {
 fn eq_cross_type_is_zero() {
     // pushpoint, push:0, eq — different variants → 0 on top (Point
     // residue below, so check the top only).
-    assert_top(b().push_point([0u8; 32]).push_int(0u64).eq(), 0u64);
+    assert_top(b().push_point([0u8; 56]).push_int(0u64).eq(), 0u64);
 }
 
 #[test]
@@ -138,7 +138,7 @@ fn mul_distributes_over_negation() {
 #[test]
 fn add_requires_int_operands() {
     // pushpoint, push:1, add — left operand not Scalar.
-    let s = b().push_point([0u8; 32]).push_int(1u64).add();
+    let s = b().push_point([0u8; 56]).push_int(1u64).add();
     assert!(matches!(run_err(s), VMError::TypeNotScalar));
 }
 
@@ -166,7 +166,7 @@ fn divmod_by_zero_errors() {
 fn divmod_full_width_magnitude_succeeds() {
     // 2^128 / 1 → d = 2^128, r = 0. Regression guard against an earlier
     // `MagnitudeTooLarge` failure on operands beyond u64::MAX.
-    let mut huge = [0u8; 32];
+    let mut huge = [0u8; 56];
     huge[16] = 1; // 2^128
     let huge_int = Scalar::from_bytes(huge).unwrap();
     assert_stack(
@@ -176,40 +176,40 @@ fn divmod_full_width_magnitude_succeeds() {
 }
 
 #[test]
-fn mod252_empty_cell_is_zero() {
+fn mod446_empty_cell_is_zero() {
     assert_stack_ints(
         b().push_literal(CellValue::from_bytes(Vec::<u8>::new()).unwrap())
-            .mod252(),
+            .mod446(),
         &[0],
     );
 }
 
 #[test]
-fn mod252_short_cell_is_le_value() {
+fn mod446_short_cell_is_le_value() {
     // [0x07, 0x00, 0x01] LE = 7 + 0*256 + 1*65536 = 65543.
     assert_stack_ints(
         b().push_literal(CellValue::from_bytes(vec![0x07, 0x00, 0x01]).unwrap())
-            .mod252(),
+            .mod446(),
         &[65543],
     );
 }
 
 #[test]
-fn mod252_64_bytes_reduces() {
-    // 64 bytes of 0xff — should equal 2^512 - 1 reduced mod ℓ.
-    let expected = Scalar::from(DalekScalar::from_bytes_mod_order_wide(&[0xff; 64]));
+fn mod446_112_bytes_reduces() {
+    // 112 bytes of 0xff — should equal 2^896 - 1 reduced mod ℓ.
+    let expected = Scalar::from(DalekScalar::from_bytes_mod_order_wide(&[0xff; 112]));
     assert_stack(
-        b().push_literal(CellValue::from_bytes(vec![0xffu8; 64]).unwrap())
-            .mod252(),
+        b().push_literal(CellValue::from_bytes(vec![0xffu8; 112]).unwrap())
+            .mod446(),
         &[expected],
     );
 }
 
 #[test]
-fn mod252_too_long_errors() {
+fn mod446_too_long_errors() {
     let s = b()
-        .push_literal(CellValue::from_bytes(vec![0u8; 65]).unwrap())
-        .mod252();
+        .push_literal(CellValue::from_bytes(vec![0u8; 113]).unwrap())
+        .mod446();
     assert!(matches!(run_err(s), VMError::BytesTooLongForModReduction));
 }
 

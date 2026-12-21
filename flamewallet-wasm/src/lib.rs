@@ -80,7 +80,7 @@ pub fn receiving_address_to_predicate(
     flamewallet_ffi::receiving_address_to_predicate(address, network.into()).map_err(error)
 }
 
-/// The tracking address, `f1…` / `t1…`, that names a 32-byte predicate:
+/// The tracking address, `f1…` / `t1…`, that names a 56-byte predicate:
 /// the first half of every receiving address it locks payments to.
 #[wasm_bindgen(js_name = predicateToTrackingAddress)]
 pub fn predicate_to_tracking_address(
@@ -121,7 +121,7 @@ pub fn memo_max_bytes() -> u32 {
     flamewallet_ffi::memo_max_bytes()
 }
 
-/// The 32-byte flavor of flames, as `decodeContract` and `openNote` give
+/// The 56-byte flavor of flames, as `decodeContract` and `openNote` give
 /// a flavor.
 #[wasm_bindgen(js_name = nativeFlavor)]
 pub fn native_flavor() -> Vec<u8> {
@@ -165,7 +165,10 @@ pub fn replace_proofs(
     let proofs: Vec<serde_bytes::ByteBuf> = from_js(proofs.into())?;
     flamewallet_ffi::replace_proofs(
         block_tx,
-        proofs.into_iter().map(serde_bytes::ByteBuf::into_vec).collect(),
+        proofs
+            .into_iter()
+            .map(serde_bytes::ByteBuf::into_vec)
+            .collect(),
     )
     .map_err(error)
 }

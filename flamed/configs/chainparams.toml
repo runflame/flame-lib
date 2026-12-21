@@ -35,5 +35,5 @@ network = "testnet"
 # it replaces with the first receiving address of the genesis mnemonic, so
 # keep exactly one allocation, named by `address`.
 [[genesis]]
-address = "t1ujp3zt7heh0nqyxnhlzdu2cnc7dnsef8zv6mmamae7pfl6pw0d4sm0hkyqi192pxpkrvup9md82dpt8p0a5h6ujq4t4ccvwkv5aj6ej38p45csjqh9wsn6"
+address = "t15r70rtkk79qczc8q5shd9s7eegmpju6r7da8eq6uthjrrs22fejyg4n0re322wsrvpsdpqaq395lppuc72luayxhjg92rm55i1e3fm3ck5warqkw3s0xe7zf4ny0gfh68ed38rz0z3sfgudlt6tn04k0hfshxuvemstgjjh9zztne3z5t550gkc08jtv9yypdq"
 qty_sparks = 1000000000000000000

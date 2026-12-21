@@ -44,9 +44,9 @@ allow-wildcard-paths = true
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# The two forks the VM builds on, and only them, each pinned to a `rev`
-# in its Cargo.toml.
+# What the VM builds on from git, and only that, each pinned to a `rev`:
+# the decaf448 stack and the Merlin fork.
 allow-git = [
-    "https://github.com/runflame/bulletproofs",
+    "https://github.com/runflame/flame448",
     "https://github.com/runflame/merlin",
 ]

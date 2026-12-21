@@ -10,9 +10,7 @@ use crate::{SecretStorage, protocol::minter_witness_script};
 fn config() -> IdentityConfig {
     IdentityConfig {
         flame_predicate: Predicate::opaque(Predicate::unspendable_key()),
-        access_predicate: Predicate::opaque(
-            curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT.compress(),
-        ),
+        access_predicate: Predicate::opaque(decaf448::constants::DECAF_BASEPOINT_POINT.compress()),
         validator_pubkey: SigningKey::from_bytes(&[0x22; 32]).verifying_key(),
     }
 }
