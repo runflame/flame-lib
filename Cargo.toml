@@ -26,7 +26,13 @@ members = [
     "demo-consensus/backend",
     "flame-node",
     "flame-btc",
+    "deflagation",
+    "deflagation/bft",
+    "deflagation/noise",
+    "deflagation/quic",
+    "deflagation/ranker",
 ]
+
 
 # The cryptography over decaf448 (Ed448-Goldilocks): an external workspace,
 # pinned to a commit like every git source here. The Ristretto crates of the

@@ -11,10 +11,10 @@ publish = false
 btc-embedded = ["dep:flame-btc"]
 
 [dependencies]
-deflagation = { path = "../../deflagation" }
-deflagation-bft = { path = "../../deflagation/bft" }
-deflagation-noise = { path = "../../deflagation/noise" }
-deflagation-quic = { path = "../../deflagation/quic" }
+deflagation = { path = "../deflagation" }
+deflagation-bft = { path = "../deflagation/bft" }
+deflagation-noise = { path = "../deflagation/noise" }
+deflagation-quic = { path = "../deflagation/quic" }
 decaf448 = { workspace = true }
 flame-btc = { path = "../flame-btc", optional = true }
 flamechain = { path = "../flamechain" }
