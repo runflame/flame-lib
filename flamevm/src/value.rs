@@ -304,7 +304,7 @@ impl Value {
             Value::Scalar(v) => Ok(Value::Scalar(-v)),
             Value::Expression(e) => Ok(Value::Expression(-e)),
             Value::Point(p) => Ok(Value::MultiscalarMul(MultiscalarMul::term(
-                -curve25519_dalek::scalar::Scalar::ONE,
+                -decaf448::scalar::Scalar::ONE,
                 p.to_compressed(),
             ))),
             Value::MultiscalarMul(m) => Ok(Value::MultiscalarMul(m.negated())),
@@ -415,8 +415,8 @@ mod layout_tests {
 
 #[cfg(test)]
 mod capability_tests {
-    use curve25519_dalek::constants::RISTRETTO_BASEPOINT_COMPRESSED;
-    use curve25519_dalek::scalar::Scalar as DalekScalar;
+    use decaf448::constants::DECAF_BASEPOINT_COMPRESSED;
+    use decaf448::scalar::Scalar as DalekScalar;
 
     use super::Value;
     use crate::{
@@ -432,7 +432,7 @@ mod capability_tests {
             Value::Constraint(Constraint::Cleartext(true)),
             Value::MultiscalarMul(MultiscalarMul::term(
                 DalekScalar::ONE,
-                RISTRETTO_BASEPOINT_COMPRESSED,
+                DECAF_BASEPOINT_COMPRESSED,
             )),
             Value::ClearToken(ClearToken::new(Scalar::ZERO, Scalar::from(7u64))),
         ] {

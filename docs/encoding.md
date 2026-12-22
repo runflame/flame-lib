@@ -11,8 +11,8 @@ and transport are specified in [Cells](cells.md). VM behavior is specified in
 | --- | --- |
 | `U8 / U16 / U32 / U64`, `V128`, `[T; N]`, `^T` | [CTL type reference](../cells/ctl.md#type-reference). |
 | `Cell` | [Canonical Cell record](cells.md#canonical-cell-record). |
-| Scalar | Canonical 32-byte LE residue below the [Scalar field order](flamevm.md#scalar-values). |
-| Point / Predicate | 32-byte CompressedRistretto representation; [VM validation rules](flamevm.md#point). |
+| Scalar | Canonical 56-byte LE residue below the [Scalar field order](flamevm.md#scalar-values). |
+| Point / Predicate | 56-byte CompressedDecaf representation; [VM validation rules](flamevm.md#point). |
 | Byte blob | Dedicated zero-ref Cell containing raw bytes, without a length prefix, within the [payload limit](cells.md#limits). |
 | Trie | [Patricia Cell format](cells.md#trie); the owning schema fixes key width. |
 
@@ -53,7 +53,7 @@ struct Contract {
 }
 ```
 
-Dict keys reverse canonical Scalar bytes into 32-byte BE ordered paths.
+Dict keys reverse canonical Scalar bytes into 56-byte BE ordered paths.
 The count and sticky flags belong to the Dict, not the Trie: portable bit 0,
 droppable bit 1, copyable bit 2; other bits are invalid. New empty Dicts set all
 three bits. Decoding preserves cleared bits, including for an empty Dict: an
@@ -211,16 +211,23 @@ struct Block { header: ^BlockHeader, transactions: ^Cell }
 struct BlockTx { gas: U64, tx: ^Tx, proofs: ^Cell }
 struct BlockHeader {
     version: U32, height: U64, core_block: Hash, parent: Hash,
-    witnesses: Hash, effects: Hash, contracts: Hash, actors: Hash,
-    available_storage_units: U64,
+    witnesses: Hash, effects: Hash, state: ^StateCommitment, time: Time,
 }
+struct StateCommitment {
+    contracts: Hash, actors: Hash, available_storage_units: U64, blocks: Hash,
+}
+// A flag byte: 0 for no time, or 1 then the U64 time.
+enum Time: U8 { None = 0, Some(U64) = 1 }
 enum ExecutionKind: U8 { External = 0, Internal = 1, Failed = 2 }
 struct ExecutionRecord { kind: ExecutionKind, txid: Hash }
 struct SequenceHeader { count: U32 }
 // Optional Trie ref; consecutive U32 BE keys, expected-type leaves.
 ```
 
-BlockHash is the BlockHeader CellID.
+BlockHash is the CellID of the header's `Named` cell: height, slot, parent,
+size, time and a hash of the rest of the header. BFT signs it. `blocks` is the
+root of the Utreexo forest of the ids of the blocks below, its leaves
+`BlockLeaf(id)`, each block adding its parent's.
 Witness root is the transaction sequence's factual ID; effects root is the
 execution-record sequence's factual ID. Block transport uses CellEnvelope.
 

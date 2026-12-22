@@ -3,11 +3,12 @@
 //! A `Blockchain` keeps roots and an accumulator. It does not keep a proof
 //! for anyone, it does not remember which transaction created which
 //! contract, and it never knew which predicate locked it. A wallet needs all
-//! three, so this node keeps them: `UtxoSet` for the proofs, `TxIndex` and
-//! `OutputIndex` for the history. All three are rebuilt by replaying
-//! `blocks.bin`, which is the only durable state there is. The bulky bytes
-//! the indexes seldom read — effect logs, contracts, notes — are kept in
-//! `cold.bin` rather than in memory, and that file is rebuilt the same way.
+//! three, so this node keeps them in its database: `UtxoSet` for the proofs,
+//! the transaction and output indexes for the history. Each block is written
+//! in one transaction of the database, with the tip it leads to, so the
+//! database is always at a block boundary. Every so many blocks the write
+//! also checkpoints the chain's own state; opening reads it and replays,
+//! through the chain alone, the blocks from `blocks.bin` since.
 //!
 //! Times come from outside. A block's time is its core block's, which the
 //! core indexer reports and remembers; a transaction's admission time is
@@ -17,10 +18,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::sync::{Arc, Mutex};
 
+use flamechain::base::{ActorBase, BaseError, ExpiryBucket};
 use flamechain::utreexo::{Proof, UtreexoError};
 use flamechain::{
-    utreexo_hasher, Block, BlockHash, BlockTx, Blockchain, ChainError, ChainParams, ContractLeaf,
-    ExecutionKind, Mempool, MempoolError, MempoolPolicy, RebaseReport,
+    utreexo_hasher, Block, BlockHash, BlockTx, Blockchain, ChainError, ChainParams, Checkpoint,
+    ContractLeaf, ExecutionKind, Mempool, MempoolError, MempoolPolicy, RebaseReport,
 };
 use flamed_rpc::{
     ActorCode, ActorId, ActorQueryResult, ActorResult, ActorStateEnvelope, BlockHeader, BlockId,
@@ -34,15 +36,18 @@ use flamed_rpc::{
 use flamekd::{Network, ReceivingAddress, TrackingAddress};
 use flamevm::{
     ActorID, Cell, CellDecode, CellEncode, CellEnvelope, CellError, CellID, CellReader, ContractID,
-    Predicate, TxEntry, TxID, VMError, Value,
+    Predicate, TxEntry, TxID, VMError, Value, POINT_LEN,
 };
 
-use crate::cells::{contract_bytes, log_bytes, proof_bytes};
-use crate::cold::{Cold, ColdError, ColdStore};
+use crate::cells::{contract_bytes, contract_from_bytes, log_bytes, proof_bytes};
+use crate::coins::{self, Coins, Taken};
 use crate::config::{GenesisFile, NodeConfig};
+use crate::db::{Database, DbError, Read, Redb, Table, Write};
 use crate::genesis::{self, GenesisError};
 use crate::history::{self, Cursor, Direction, END_OF_BLOCK};
-use crate::index::{OutputIndex, OutputRecord, Position, SpendRecord, Touch, TxIndex, TxRecord};
+use crate::index::{
+    outputindex, txindex, Blob, Origin, OutputRecord, Position, SpendRecord, Touch, TxRecord,
+};
 use crate::indexer::{unix_now, CoreError, CoreIndexer, MockIndexer};
 use crate::inspect;
 use crate::store::{BlockStore, StoreError};
@@ -88,10 +93,13 @@ pub struct Node {
     chain: Blockchain,
     mempool: Mempool,
     utxos: UtxoSet,
-    txindex: TxIndex,
-    outputs: OutputIndex,
-    cold: ColdStore,
+    db: Arc<Redb>,
     store: BlockStore,
+    /// How many blocks apart the chain's state is checkpointed.
+    checkpoint_blocks: u64,
+    /// The height of the block this node's chain starts from: 0 for genesis, else that of the snapshot it opened
+    /// from. `blocks.bin` holds the blocks above it.
+    base: u64,
     // Read again only by the minter; a build without one asks it only
     // while opening.
     #[cfg_attr(not(any(test, feature = "devnet")), allow(dead_code))]
@@ -100,6 +108,8 @@ pub struct Node {
     /// transaction that leaves the pool by confirming takes its time into
     /// `TxIndex`; one that leaves any other way takes it nowhere.
     received: BTreeMap<[u8; 32], u64>,
+    /// The contracts of genesis: of a coin taken from a peer, the ones no transaction created.
+    genesis: BTreeSet<ContractID>,
 }
 
 // Every call into the node runs on the blocking pool behind a
@@ -160,8 +170,9 @@ impl Node {
         Self::open_with(genesis, cfg, Box::new(indexer))
     }
 
-    /// Opens a node: rebuilds the genesis, replays the archive with each
-    /// block's time from `indexer`, and starts with an empty mempool.
+    /// Opens a node: its chain from genesis or its snapshot, then from the last checkpoint in its database, through
+    /// the blocks archived since, and starts with an empty mempool. A data directory with no database yet gets one,
+    /// at the chain's first block; blocks archived above the database's tip are connected into it.
     pub fn open_with(
         genesis: &GenesisFile,
         cfg: &NodeConfig,
@@ -184,62 +195,112 @@ impl Node {
             });
         }
 
-        let mut cold = ColdStore::create(&cfg.cold_path())?;
-        let mut utxos = UtxoSet::new();
-        let mut outputs = OutputIndex::new();
-        let mut txindex = TxIndex::new();
-
-        txindex.insert_block(block_summary(chain.header(), None, 0, 0, 0, 0));
-
-        for ((id, contract), record) in allocations.iter().zip(&genesis.contracts) {
-            utxos.insert_transient(*id);
-            outputs.insert(
-                *id,
-                OutputRecord {
-                    height: 0,
-                    index: 0,
-                    txid: GENESIS_TXID,
-                    predicate: contract.predicate.to_point().to_bytes(),
-                    contract: cold.put(&record.bytes.0)?,
-                    note: None,
-                },
-            );
-        }
-        if let Some(catchup) = catchup {
-            utxos.apply_catchup(&catchup)?;
+        // A node with a snapshot starts from it, its indexes empty: the state keeps the accumulator's roots and no
+        // contract, so below it there is nothing to serve but the coins it takes from a peer. The snapshot block,
+        // like genesis, is a header here.
+        let snapshot = read_snapshot(&cfg.snapshot_path(), params)?;
+        let base = snapshot.as_ref().map_or(0, |(header, _)| header.height);
+        if let Some((header, state)) = &snapshot {
+            chain = Blockchain::from_snapshot(params, header.clone(), state)?;
         }
 
+        let db = Arc::new(Redb::open(&cfg.db_path())?);
+        let mut utxos = UtxoSet::open(&db.read()?, params.version)?;
+        if read_tip(&db.read()?)?.is_none() {
+            let mut write = db.write()?;
+            if snapshot.is_some() {
+                let header = chain.header();
+                txindex::insert_block(
+                    &mut write,
+                    &block_summary(header, header.time.map(|time| time / 1000), 0, 0, 0, 0),
+                )?;
+                utxos.start_sync(&mut write)?;
+            } else {
+                txindex::insert_block(
+                    &mut write,
+                    &block_summary(chain.header(), None, 0, 0, 0, 0),
+                )?;
+                for ((id, contract), record) in allocations.iter().zip(&genesis.contracts) {
+                    utxos.insert_transient(&mut write, *id)?;
+                    let record = OutputRecord {
+                        height: 0,
+                        index: 0,
+                        txid: GENESIS_TXID,
+                        predicate: contract.predicate.to_point().to_bytes(),
+                        contract: Blob::put(&mut write, &record.bytes.0)?,
+                        note: None,
+                        time: None,
+                        origin: None,
+                    };
+                    outputindex::insert(&mut write, *id, &record)?;
+                }
+                if let Some(catchup) = &catchup {
+                    utxos.apply_catchup(&mut write, catchup)?;
+                }
+            }
+            write.put(META, TIP, &base.to_be_bytes())?;
+            write.commit()?;
+        }
+        let tip = read_tip(&db.read()?)?.unwrap_or(base);
+        if tip < base {
+            return Err(NodeError::Database(format!(
+                "its tip, {tip}, is below the chain's first block, {base}"
+            )));
+        }
+        if let Some((header, head)) = read_checkpoint(&db.read()?, params)? {
+            if header.height > base {
+                chain = Blockchain::from_checkpoint(params, header, &head, actor_base(&db))?;
+            }
+        }
+
+        // An archived block was validated when it was appended, so one that will not decode or connect now means the
+        // archive is wrong, not that this block is skippable. One block is decoded at a time, so this needs no more
+        // memory than the chain it rebuilds.
         let mut store = BlockStore::open(&cfg.blocks_path())?;
-        let mut untimed = 0usize;
-        // An archived block was validated when it was appended, so one that
-        // will not decode or connect now means the archive is wrong, not
-        // that this block is skippable. A block the indexer has no time for
-        // is still the same block; it is shown without one. One block is
-        // decoded at a time, so replay needs no more memory than the chain
-        // it rebuilds.
-        store.replay_each(params, |block| {
-            let height = block.header.height;
-            let time = indexer.time_of(&block.header.core_block_hash)?;
-            untimed += usize::from(time.is_none());
-            connect_block(
-                &mut chain,
-                &mut utxos,
-                &mut txindex,
-                &mut outputs,
-                &mut cold,
-                None,
-                &block,
-                time,
-            )
-            .map_err(|source| NodeError::Replay {
-                height,
-                source: Box::new(source),
-            })?;
-            Ok::<_, NodeError>(())
-        })?;
-
-        if untimed != 0 {
-            eprintln!("flamed: the core indexer has no time for {untimed} archived block(s)");
+        store.index()?;
+        let archived = base + store.len() as u64;
+        if archived < tip {
+            return Err(NodeError::Database(format!(
+                "its tip is block {tip}, and blocks.bin ends at block {archived}"
+            )));
+        }
+        let read_block = |store: &mut BlockStore, height: u64| {
+            store
+                .block(
+                    usize::try_from(height - base - 1).expect("a height in blocks.bin"),
+                    params,
+                )
+                .map_err(|source| NodeError::Replay {
+                    height,
+                    source: Box::new(source.into()),
+                })
+        };
+        // The blocks the database has, through the chain alone.
+        for height in chain.height() + 1..=tip {
+            let block = read_block(&mut store, height)?;
+            chain
+                .connect_with_observer(&block, |_, _, _| Ok(()))
+                .map_err(|source| NodeError::Replay {
+                    height,
+                    source: Box::new(source.into()),
+                })?;
+            chain.forget_undo_below(UNDO_DEPTH);
+        }
+        // Those it does not: of a node that stopped between archiving a block and writing it.
+        let checkpoint_blocks = cfg.checkpoint_blocks;
+        for height in tip + 1..=archived {
+            let block = read_block(&mut store, height)?;
+            let mut write = db.write()?;
+            let checkpointed = connect_block(&mut chain, &mut utxos, &mut write, None, &block)
+                .and_then(|_| record_tip(&mut write, &mut chain, checkpoint_blocks))
+                .map_err(|source| NodeError::Replay {
+                    height,
+                    source: Box::new(source),
+                })?;
+            write.commit()?;
+            if checkpointed {
+                chain.checkpointed(actor_base(&db));
+            }
         }
 
         let mempool = Mempool::new(&chain, mempool_policy(params, cfg.minimum_fee));
@@ -250,13 +311,52 @@ impl Node {
             chain,
             mempool,
             utxos,
-            txindex,
-            outputs,
-            cold,
+            db,
             store,
+            checkpoint_blocks,
+            base,
             indexer,
             received: BTreeMap::new(),
+            genesis: ids.into_iter().collect(),
         })
+    }
+
+    /// Has the node in `cfg.data_dir` open from now on from the block of `header` and its state, `state` as
+    /// [`Blockchain::snapshot`] encodes it, instead of from genesis. Refused unless the header commits to the state,
+    /// and in a data directory with a chain or a snapshot already.
+    ///
+    /// A database there is one opened at genesis, with no block yet: never ahead of `blocks.bin`, which is empty. It
+    /// goes first, so a node stopped before the snapshot is in place opens at genesis again.
+    ///
+    /// Nothing here links the header to genesis: that it is a block of this chain is the caller's to know.
+    pub fn install_snapshot(
+        genesis: &GenesisFile,
+        cfg: &NodeConfig,
+        header: &flamechain::BlockHeader,
+        state: &[u8],
+    ) -> Result<(), NodeError> {
+        let path = cfg.snapshot_path();
+        let blocks = cfg.blocks_path();
+        for taken in [&path, &blocks] {
+            if fs::metadata(taken).is_ok_and(|metadata| metadata.len() > 0) {
+                return Err(NodeError::NotEmpty(taken.display().to_string()));
+            }
+        }
+        Blockchain::from_snapshot(genesis.chain.params(), header.clone(), state)?;
+
+        fs::create_dir_all(&cfg.data_dir)?;
+        match fs::remove_file(cfg.db_path()) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+        // Written whole and synced under another name first, so a node never opens from half a snapshot.
+        let bytes = snapshot_bytes(header, state)?;
+        let partial = path.with_extension("partial");
+        let mut file = fs::File::create(&partial)?;
+        std::io::Write::write_all(&mut file, &bytes)?;
+        file.sync_all()?;
+        fs::rename(&partial, &path)?;
+        Ok(())
     }
 
     /// Offers a transaction to the mempool.
@@ -282,63 +382,91 @@ impl Node {
     }
 
     /// What the node knows about one contract.
-    pub fn proof(&self, id: &ContractID) -> ProofStatus {
-        if let Some(proof) = self.utxos.get(id) {
-            return ProofStatus::Unspent(proof.clone());
+    pub fn proof(&self, id: &ContractID) -> Result<ProofStatus, NodeError> {
+        self.proof_in(&self.db.read()?, id)
+    }
+
+    fn proof_in(&self, read: &impl Read, id: &ContractID) -> Result<ProofStatus, NodeError> {
+        if let Some(proof) = self.utxos.get(read, id, self.chain.contract_forest())? {
+            return Ok(ProofStatus::Unspent(proof));
         }
-        if let Some(spend) = self.outputs.spend_of(id) {
-            return ProofStatus::Spent {
+        if let Some(spend) = outputindex::spend_of(read, id)? {
+            return Ok(ProofStatus::Spent {
                 height: spend.height,
                 txid: spend.txid,
-            };
+            });
         }
-        ProofStatus::Unknown
+        Ok(ProofStatus::Unknown)
+    }
+
+    /// Both forests' tables as stored: of the contracts and of the blocks below.
+    #[cfg(test)]
+    pub(crate) fn stored_forests(&self) -> Result<[crate::utxos::Entries; 2], NodeError> {
+        Ok(crate::utxos::stored_forests(&self.db.read()?)?)
+    }
+
+    /// Takes actor `id`'s row out of the database, as if the database had lost it.
+    #[cfg(test)]
+    pub(crate) fn lose_actor(&self, id: &[u8; 32]) -> Result<(), NodeError> {
+        let mut write = self.db.write()?;
+        write.delete(ACTORS, id)?;
+        Ok(write.commit()?)
     }
 
     /// The same question for several contracts.
-    pub fn proofs(&self, ids: &[ContractID]) -> Vec<(ContractID, ProofStatus)> {
-        ids.iter().map(|id| (*id, self.proof(id))).collect()
+    pub fn proofs(&self, ids: &[ContractID]) -> Result<Vec<(ContractID, ProofStatus)>, NodeError> {
+        let read = self.db.read()?;
+        ids.iter()
+            .map(|id| Ok((*id, self.proof_in(&read, id)?)))
+            .collect()
     }
 
-    /// One contract as the node archived it. Its bytes are in `cold.bin`,
-    /// and [`Self::read_cold`] fetches them.
-    pub fn contract(&self, id: &ContractID) -> Option<&OutputRecord> {
-        self.outputs.get(id)
+    /// One contract as the node archived it. Its bytes are blobs, which [`Self::read_blob`] fetches.
+    pub fn contract(&self, id: &ContractID) -> Result<Option<OutputRecord>, NodeError> {
+        Ok(outputindex::get(&self.db.read()?, id)?)
     }
 
-    /// Bytes an index record keeps in `cold.bin`.
-    pub fn read_cold(&self, cold: Cold) -> Result<Vec<u8>, NodeError> {
-        Ok(self.cold.get(cold)?)
+    /// A confirmed transaction as the node archived it.
+    pub fn tx_record(&self, txid: &TxID) -> Result<Option<TxRecord>, NodeError> {
+        Ok(txindex::get(&self.db.read()?, txid)?)
     }
 
-    /// A note an index record keeps in `cold.bin`, if it has one.
-    fn read_note(&self, note: Option<Cold>) -> Result<Option<NoteEnvelope>, NodeError> {
-        note.map(|cold| Ok(NoteEnvelope(self.read_cold(cold)?)))
+    /// Bytes an index record keeps as a blob.
+    pub fn read_blob(&self, blob: Blob) -> Result<Vec<u8>, NodeError> {
+        Ok(blob.get(&self.db.read()?)?)
+    }
+
+    /// A note an index record keeps, if it has one.
+    fn read_note(read: &impl Read, note: Option<Blob>) -> Result<Option<NoteEnvelope>, NodeError> {
+        note.map(|blob| Ok(NoteEnvelope(blob.get(read)?)))
             .transpose()
     }
 
     /// A page of blocks, newest first.
     pub fn blocks(&self, before: Option<u64>, limit: u32) -> Result<BlocksResult, NodeError> {
-        Ok(self.txindex.blocks(before, page_limit(limit)?))
+        Ok(txindex::blocks(
+            &self.db.read()?,
+            before,
+            page_limit(limit)?,
+        )?)
     }
 
     /// A block header and its execution counts.
-    pub fn block_summary(&self, height: u64) -> Result<&BlockSummary, NodeError> {
-        self.txindex
-            .block(height)
+    pub fn block_summary(&self, height: u64) -> Result<BlockSummary, NodeError> {
+        txindex::block(&self.db.read()?, height)?
             .ok_or_else(|| NodeError::NotFound(format!("block {height}")))
     }
 
     /// A header and its executions, including internal deliveries.
     pub fn block(&self, height: u64) -> Result<BlockResult, NodeError> {
-        let summary = self.block_summary(height)?.clone();
-        let executions = self
-            .txindex
-            .at_height(height)
+        let read = self.db.read()?;
+        let summary = txindex::block(&read, height)?
+            .ok_or_else(|| NodeError::NotFound(format!("block {height}")))?;
+        let executions = txindex::at_height(&read, height)?
             .iter()
-            .filter_map(|id| self.txindex.get(id))
-            .map(|r| r.summary.clone())
-            .collect();
+            .filter_map(|id| txindex::get(&read, id).transpose())
+            .map(|record| record.map(|record| record.summary))
+            .collect::<Result<_, _>>()?;
         Ok(BlockResult {
             summary,
             executions,
@@ -455,17 +583,16 @@ impl Node {
         id: TxId,
         decode_effects: bool,
     ) -> Result<TransactionResult, NodeError> {
-        let record = self
-            .txindex
-            .get(&TxID(id.0))
+        let read = self.db.read()?;
+        let record = txindex::get(&read, &TxID(id.0))?
             .ok_or_else(|| NodeError::NotFound(format!("transaction {id}")))?;
-        let log = self.read_cold(record.log)?;
+        let log = record.log.get(&read)?;
 
         Ok(TransactionResult {
-            summary: record.summary.clone(),
+            summary: record.summary,
             height: record.height,
             block: BlockId(record.block.into_bytes()),
-            block_time: self.block_time(record.height),
+            block_time: record.time,
             received_at: record.received_at,
             effects: if decode_effects {
                 Some(inspect::effects(&log)?)
@@ -482,9 +609,12 @@ impl Node {
         before: Option<TxId>,
         limit: u32,
     ) -> Result<TransactionsResult, NodeError> {
-        self.txindex
-            .transactions(before.map(|id| TxID(id.0)), page_limit(limit)?)
-            .ok_or_else(|| NodeError::NotFound("transaction cursor".into()))
+        txindex::transactions(
+            &self.db.read()?,
+            before.map(|id| TxID(id.0)),
+            page_limit(limit)?,
+        )?
+        .ok_or_else(|| NodeError::NotFound("transaction cursor".into()))
     }
 
     /// The first pending transactions in mempool admission order.
@@ -515,45 +645,46 @@ impl Node {
     }
 
     /// Where a transaction is.
-    pub fn tx_status(&self, txid: &TxID) -> TxStatus {
+    pub fn tx_status(&self, txid: &TxID) -> Result<TxStatus, NodeError> {
         if self.mempool.entries().any(|entry| entry.txid() == *txid) {
-            return TxStatus::Mempool;
+            return Ok(TxStatus::Mempool);
         }
-        match self.txindex.get(txid) {
+        Ok(match txindex::get(&self.db.read()?, txid)? {
             Some(record) => TxStatus::Confirmed {
                 height: record.height,
                 block: record.block,
             },
             None => TxStatus::Unknown,
-        }
+        })
     }
 
     /// Every contract created at `since_height` or later under one of these
     /// predicates, in height order, each with the note that followed it.
     pub fn scan(
         &self,
-        predicates: &[[u8; 32]],
+        predicates: &[[u8; POINT_LEN]],
         since_height: u64,
     ) -> Result<Vec<ScanEntry>, NodeError> {
-        let unique: BTreeSet<[u8; 32]> = predicates.iter().copied().collect();
+        let read = self.db.read()?;
+        let unique: BTreeSet<[u8; POINT_LEN]> = predicates.iter().copied().collect();
         let mut hits = Vec::new();
         for predicate in unique {
-            for id in self.outputs.under(&predicate) {
-                let Some(record) = self.outputs.get(id) else {
+            for id in outputindex::under(&read, &predicate)? {
+                let Some(record) = outputindex::get(&read, &id)? else {
                     continue;
                 };
                 if record.height < since_height {
                     continue;
                 }
                 hits.push(ScanEntry {
-                    id: ContractId(*id),
+                    id: ContractId(id),
                     height: record.height,
                     txid: TxId(record.txid.0),
                     predicate: PredicatePoint(record.predicate),
-                    bytes: ContractEnvelope(self.read_cold(record.contract)?),
-                    time: self.block_time(record.height),
-                    note: self.read_note(record.note)?,
-                    spent: self.outputs.spend_of(id).map(|spend| SpentAt {
+                    bytes: ContractEnvelope(record.contract.get(&read)?),
+                    time: record.time,
+                    note: Self::read_note(&read, record.note)?,
+                    spent: outputindex::spend_of(&read, &id)?.map(|spend| SpentAt {
                         height: spend.height,
                         txid: TxId(spend.txid.0),
                     }),
@@ -605,23 +736,27 @@ impl Node {
             }
         }
 
+        let read = self.db.read()?;
         let mut outputs = Vec::new();
-        for id in self.outputs.under(&predicate) {
-            let (Some(proof), Some(record)) = (self.utxos.get(id), self.outputs.get(id)) else {
-                continue;
-            };
-            if spent.contains(id) {
+        for id in outputindex::under(&read, &predicate)? {
+            if spent.contains(&id) {
                 continue;
             }
+            let (Some(proof), Some(record)) = (
+                self.utxos.get(&read, &id, self.chain.contract_forest())?,
+                outputindex::get(&read, &id)?,
+            ) else {
+                continue;
+            };
             outputs.push(UnspentEntry {
-                id: ContractId(*id),
+                id: ContractId(id),
                 txid: TxId(record.txid.0),
-                bytes: ContractEnvelope(self.read_cold(record.contract)?),
-                note: self.read_note(record.note)?,
+                bytes: ContractEnvelope(record.contract.get(&read)?),
+                note: Self::read_note(&read, record.note)?,
                 height: Some(record.height),
-                time: self.block_time(record.height),
+                time: record.time,
                 received_at: None,
-                proof: Some(ProofBytes(proof_bytes(proof))),
+                proof: Some(ProofBytes(proof_bytes(&proof))),
             });
         }
         outputs.extend(
@@ -662,50 +797,65 @@ impl Node {
             .iter()
             .map(|address| address_predicate(address, self.network))
             .collect::<Result<Vec<_>, _>>()?;
-        let predicates: BTreeSet<[u8; 32]> = listed.iter().copied().collect();
+        let predicates: BTreeSet<[u8; POINT_LEN]> = listed.iter().copied().collect();
         let set = history::address_set(&predicates);
-        let cursor = cursor.map(|text| self.read_cursor(text, set)).transpose()?;
+        let read = self.db.read()?;
+        let cursor = cursor
+            .map(|text| Self::read_cursor(&read, text, set))
+            .transpose()?;
         let direction = cursor.map_or(Direction::Older, |cursor| cursor.direction);
 
-        let (touches, more) = history::page(
-            predicates
-                .iter()
-                .map(|predicate| self.outputs.history(predicate)),
-            direction,
-            cursor.map(|cursor| cursor.position),
-            limit,
-        );
+        // Each address's history read only from the cursor on, one more than a page: all `page` needs.
+        let after = cursor.map(|cursor| cursor.position);
+        let histories = predicates
+            .iter()
+            .map(|predicate| {
+                outputindex::history_from(
+                    &read,
+                    predicate,
+                    direction == Direction::Older,
+                    after,
+                    limit.saturating_add(1),
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let (touches, more) =
+            history::page(histories.iter().map(Vec::as_slice), direction, after, limit);
         let entries = touches
             .iter()
-            .map(|touch| self.history_entry(touch, &predicates))
+            .map(|touch| self.history_entry(&read, touch, &predicates))
             .collect::<Result<_, _>>()?;
 
         let tip = self.tip();
-        let at = |direction, position: Position| Cursor {
-            direction,
-            position,
-            block: self.block_id(position.0),
-            set,
+        let at = |direction, position: Position| -> Result<String, NodeError> {
+            Ok(Cursor {
+                direction,
+                position,
+                block: Self::block_id(&read, position.0)?,
+                set,
+            }
+            .to_string())
         };
         let last = touches.last().map(|touch| touch.position);
         // Everything up to the tip has been read once a page reaches it.
-        let at_tip = at(Direction::Newer, (tip.height, END_OF_BLOCK)).to_string();
+        let at_tip = at(Direction::Newer, (tip.height, END_OF_BLOCK))?;
         let (older, newer, has_newer) = match (direction, cursor) {
             (Direction::Older, first) => (
                 last.filter(|_| more)
-                    .map(|position| at(Direction::Older, position).to_string()),
+                    .map(|position| at(Direction::Older, position))
+                    .transpose()?,
                 first.is_none().then_some(at_tip),
                 false,
             ),
             (Direction::Newer, _) => match last.filter(|_| more) {
-                Some(position) => (None, Some(at(Direction::Newer, position).to_string()), true),
+                Some(position) => (None, Some(at(Direction::Newer, position)?), true),
                 None => (None, Some(at_tip), false),
             },
         };
 
         let (pending, pending_truncated) = match (with_pending, direction, cursor) {
             (true, Direction::Newer, _) | (true, _, None) => {
-                let (pending, truncated) = self.pending_history(&predicates)?;
+                let (pending, truncated) = self.pending_history(&read, &predicates)?;
                 (Some(pending), truncated)
             }
             _ => (None, false),
@@ -729,7 +879,7 @@ impl Node {
 
     /// A cursor this node wrote, for these addresses, on a block still in
     /// the chain.
-    fn read_cursor(&self, text: &str, set: [u8; 8]) -> Result<Cursor, NodeError> {
+    fn read_cursor(read: &impl Read, text: &str, set: [u8; 8]) -> Result<Cursor, NodeError> {
         let cursor = Cursor::parse(text)
             .ok_or_else(|| NodeError::Cursor(format!("{text:?} is not a history cursor")))?;
         if cursor.set != set {
@@ -738,48 +888,61 @@ impl Node {
             ));
         }
         let height = cursor.position.0;
-        if self.txindex.block(height).map(|block| block.id.0) != Some(cursor.block) {
+        if Self::known_block_id(read, height)? != Some(cursor.block) {
             return Err(NodeError::StaleCursor { height });
         }
         Ok(cursor)
     }
 
-    /// The id of the block at a height this node has.
-    fn block_id(&self, height: u64) -> [u8; 32] {
-        self.txindex
-            .block(height)
-            .map(|block| block.id.0)
-            .expect("a position or the tip names a block this node has")
+    /// The id of the block at a height this node has, or below a snapshot, of a transaction it took there.
+    fn known_block_id(read: &impl Read, height: u64) -> Result<Option<[u8; 32]>, NodeError> {
+        if let Some(block) = txindex::block(read, height)? {
+            return Ok(Some(block.id.0));
+        }
+        Ok(match txindex::at_height(read, height)?.first() {
+            Some(txid) => txindex::get(read, txid)?.map(|record| record.block.into_bytes()),
+            None => None,
+        })
+    }
+
+    /// [`Self::known_block_id`] of a height a history names.
+    fn block_id(read: &impl Read, height: u64) -> Result<[u8; 32], NodeError> {
+        Self::known_block_id(read, height)?
+            .ok_or_else(|| NodeError::Database(format!("no block {height}, which it names")))
     }
 
     /// One confirmed transaction in a history.
     fn history_entry(
         &self,
+        read: &impl Read,
         touch: &Touch,
-        predicates: &BTreeSet<[u8; 32]>,
+        predicates: &BTreeSet<[u8; POINT_LEN]>,
     ) -> Result<HistoryEntry, NodeError> {
-        let record = self.txindex.get(&touch.txid);
-        let (all_spent, all_created) = self
-            .outputs
-            .of_tx(&touch.txid)
-            .map_or((&[][..], &[][..]), |tx| (&tx.spent[..], &tx.created[..]));
-        let predicate_of = |id: &ContractID| self.outputs.get(id).map(|output| output.predicate);
+        let record = txindex::get(read, &touch.txid)?;
+        let tx = outputindex::of_tx(read, &touch.txid)?.unwrap_or_default();
+        let predicates_of = |ids: &[ContractID]| -> Result<Vec<[u8; POINT_LEN]>, NodeError> {
+            let mut found = Vec::new();
+            for id in ids {
+                found.extend(outputindex::get(read, id)?.map(|output| output.predicate));
+            }
+            Ok(found)
+        };
         let (height, _) = touch.position;
         Ok(HistoryEntry {
             txid: TxId(touch.txid.0),
             height: Some(height),
-            time: self.block_time(height),
-            received_at: record.and_then(|record| record.received_at),
+            time: match &record {
+                Some(record) => record.time,
+                None => block_time_in(read, height)?,
+            },
+            received_at: record.as_ref().and_then(|record| record.received_at),
             // The genesis allocation is in no block's executions, and
             // paid no fee.
-            fee_sparks: record
-                .map_or_else(|| "0".into(), |record| record.summary.fee_sparks.clone()),
-            created: self.history_contracts(&touch.created)?,
-            spent: self.history_contracts(&touch.spent)?,
-            others_spent: self
-                .counterparties(all_spent.iter().filter_map(predicate_of), predicates),
-            others_created: self
-                .counterparties(all_created.iter().filter_map(predicate_of), predicates),
+            fee_sparks: record.map_or_else(|| "0".into(), |record| record.summary.fee_sparks),
+            created: Self::history_contracts(read, &touch.created)?,
+            spent: Self::history_contracts(read, &touch.spent)?,
+            others_spent: self.counterparties(predicates_of(&tx.spent)?, predicates),
+            others_created: self.counterparties(predicates_of(&tx.created)?, predicates),
         })
     }
 
@@ -787,10 +950,10 @@ impl Node {
     /// in the order first seen, with their tracking addresses.
     fn counterparties(
         &self,
-        seen: impl IntoIterator<Item = [u8; 32]>,
-        predicates: &BTreeSet<[u8; 32]>,
+        seen: impl IntoIterator<Item = [u8; POINT_LEN]>,
+        predicates: &BTreeSet<[u8; POINT_LEN]>,
     ) -> Vec<Counterparty> {
-        let mut others: Vec<[u8; 32]> = Vec::new();
+        let mut others: Vec<[u8; POINT_LEN]> = Vec::new();
         for predicate in seen {
             if !predicates.contains(&predicate) && !others.contains(&predicate) {
                 others.push(predicate);
@@ -809,22 +972,28 @@ impl Node {
 
     /// A contract as a history shows it, as it was created, if this node
     /// saw it created.
-    fn history_contract(&self, id: &ContractID) -> Result<Option<HistoryContract>, NodeError> {
-        let Some(output) = self.outputs.get(id) else {
+    fn history_contract(
+        read: &impl Read,
+        id: &ContractID,
+    ) -> Result<Option<HistoryContract>, NodeError> {
+        let Some(output) = outputindex::get(read, id)? else {
             return Ok(None);
         };
         Ok(Some(HistoryContract {
             id: ContractId(*id),
             predicate: PredicatePoint(output.predicate),
-            bytes: ContractEnvelope(self.read_cold(output.contract)?),
-            note: self.read_note(output.note)?,
+            bytes: ContractEnvelope(output.contract.get(read)?),
+            note: Self::read_note(read, output.note)?,
         }))
     }
 
     /// [`Self::history_contract`] for each of `ids` this node saw created.
-    fn history_contracts(&self, ids: &[ContractID]) -> Result<Vec<HistoryContract>, NodeError> {
+    fn history_contracts(
+        read: &impl Read,
+        ids: &[ContractID],
+    ) -> Result<Vec<HistoryContract>, NodeError> {
         ids.iter()
-            .filter_map(|id| self.history_contract(id).transpose())
+            .filter_map(|id| Self::history_contract(read, id).transpose())
             .collect()
     }
 
@@ -836,7 +1005,8 @@ impl Node {
     /// these addresses, by predicate for the others.
     fn pending_history(
         &self,
-        predicates: &BTreeSet<[u8; 32]>,
+        read: &impl Read,
+        predicates: &BTreeSet<[u8; POINT_LEN]>,
     ) -> Result<(Vec<HistoryEntry>, bool), NodeError> {
         let mut created_here = BTreeMap::new();
         let mut pool_predicates = BTreeMap::new();
@@ -848,20 +1018,15 @@ impl Node {
             for (index, effect) in log.iter().enumerate() {
                 match effect {
                     TxEntry::Input(id) => {
-                        all_spent.extend(
-                            pool_predicates
-                                .remove(id)
-                                .or_else(|| self.outputs.get(id).map(|output| output.predicate)),
-                        );
+                        let confirmed = outputindex::get(read, id)?.map(|output| output.predicate);
+                        all_spent.extend(pool_predicates.remove(id).or(confirmed));
                         let ours = match created_here.remove(id) {
                             Some(contract) => Some(contract),
                             // Read only when it is one of these addresses'.
-                            None if self
-                                .outputs
-                                .get(id)
-                                .is_some_and(|output| predicates.contains(&output.predicate)) =>
+                            None if confirmed
+                                .is_some_and(|predicate| predicates.contains(&predicate)) =>
                             {
-                                self.history_contract(id)?
+                                Self::history_contract(read, id)?
                             }
                             None => None,
                         };
@@ -908,8 +1073,8 @@ impl Node {
     }
 
     /// The time of the block at `height`, if the indexer knew it.
-    pub fn block_time(&self, height: u64) -> Option<u64> {
-        self.txindex.block(height).and_then(|block| block.time)
+    pub fn block_time(&self, height: u64) -> Result<Option<u64>, NodeError> {
+        block_time_in(&self.db.read()?, height)
     }
 
     /// Whether a proof really proves membership at this tip.
@@ -931,14 +1096,201 @@ impl Node {
         self.mempool.len()
     }
 
+    /// Whether it has every unspent coin: opened from genesis, or every coin below its snapshot taken from a peer.
+    pub fn has_coins(&self) -> bool {
+        !self.utxos.is_syncing()
+    }
+
+    /// Its unspent coins with ids after `after`, at its tip: as many as fit in `limit` bytes of contracts and proofs,
+    /// and at least one. `None` if it lacks some.
+    pub fn coins_after(
+        &self,
+        after: Option<&ContractID>,
+        limit: usize,
+    ) -> Result<Option<Coins>, NodeError> {
+        if !self.has_coins() {
+            return Ok(None);
+        }
+        coins::gather(
+            &self.db.read()?,
+            &self.utxos,
+            after,
+            self.chain.contract_forest(),
+            self.chain.block_forest(),
+            self.chain.height(),
+            limit,
+        )
+        .map(Some)
+    }
+
+    /// Takes coins from a peer, while it lacks some: each lifted from their block to the tip and proven there, and
+    /// where it came from proven, those it has or that were spent since left out. Each goes in with the record
+    /// replaying the block that created it would have made, in one write of the database.
+    ///
+    /// # Errors
+    ///
+    /// If a coin, or where it came from, does not decode or is not proven, or their block is too far below the tip to
+    /// lift them: then none is taken.
+    pub fn take_coins(&mut self, coins: &Coins) -> Result<Taken, NodeError> {
+        let tip = self.chain.height();
+        if coins.height > tip {
+            return Ok(Taken::Ahead);
+        }
+        if !self.utxos.is_syncing() {
+            let last = coins
+                .coins
+                .last()
+                .map(|coin| contract_from_bytes(&coin.contract).map(|contract| contract.id()))
+                .transpose()?;
+            return Ok(Taken::Taken { last });
+        }
+        let (proven, last) = {
+            let read = self.db.read()?;
+            let utxos = &self.utxos;
+            coins::prove(&read, &self.chain, utxos, &self.genesis, coins, |id| {
+                Ok(utxos.contains(&read, id)? || utxos.spent_above(&read, id, coins.height)?)
+            })?
+        };
+        let mark = self.utxos.mark();
+        let taken = (|| {
+            let mut write = self.db.write()?;
+            coins::insert(proven, coins, &self.chain, &mut self.utxos, &mut write)?;
+            let every = self.utxos.len(&write)? == self.chain.contract_forest().count();
+            if every {
+                self.utxos.end_sync(&mut write)?;
+            }
+            write.commit()?;
+            Ok(every)
+        })();
+        match taken {
+            Ok(every) => {
+                if every {
+                    self.utxos.synced();
+                }
+                Ok(Taken::Taken { last })
+            }
+            // The write is dropped: the set is as it was.
+            Err(error) => {
+                self.utxos.rewind(mark);
+                Err(error)
+            }
+        }
+    }
+
     /// How many contracts are unspent.
-    pub fn utxo_count(&self) -> usize {
-        self.utxos.len()
+    pub fn utxo_count(&self) -> Result<u64, NodeError> {
+        Ok(self.utxos.len(&self.db.read()?)?)
     }
 
     /// How many blocks are archived.
     pub fn block_count(&self) -> usize {
         self.store.len()
+    }
+
+    /// The chain parameters, from `genesis.json`: what a block from
+    /// elsewhere is decoded under.
+    pub fn params(&self) -> ChainParams {
+        self.params
+    }
+
+    /// The chain's state at its tip: what blocks above it are executed on.
+    pub fn blockchain(&self) -> &Blockchain {
+        &self.chain
+    }
+
+    /// The height of the block with `hash` in this node's chain, genesis
+    /// included.
+    pub fn height_of(&self, hash: &BlockHash) -> Result<Option<u64>, NodeError> {
+        Ok(txindex::height_of(&self.db.read()?, hash.as_bytes())?)
+    }
+
+    /// A block of this node's chain, as it was archived. `None` for a block
+    /// it does not have, and for genesis, which every node derives and
+    /// nobody sends.
+    pub fn block_bytes(&mut self, hash: &BlockHash) -> Result<Option<Vec<u8>>, NodeError> {
+        match self.height_of(hash)? {
+            None => Ok(None),
+            Some(height) if height <= self.base => Ok(None),
+            Some(height) => {
+                let index = usize::try_from(height - self.base - 1)
+                    .map_err(|_| NodeError::NotFound(format!("block {height}")))?;
+                Ok(self.store.read(index)?)
+            }
+        }
+    }
+
+    /// Connects a block another node made on top of this node's tip, and
+    /// archives it.
+    ///
+    /// Memory before disk, the other way round from [`Node::mint_block`]: a
+    /// block from elsewhere may be invalid, and an archived block must be one
+    /// that replays. The chain refuses an invalid block before anything is
+    /// recorded, so that costs nothing. Then the block is archived, and only
+    /// then its write of the database committed, so the database is never
+    /// ahead of the archive. A block that connects but cannot be archived or
+    /// committed leaves memory ahead of disk, which is an `Archive` error the
+    /// node cannot carry on from.
+    pub fn accept_block(&mut self, block: &Block) -> Result<BlockHash, NodeError> {
+        let height = block.header.height;
+        let mut write = self.db.write()?;
+        let (hash, _rebase) = connect_block(
+            &mut self.chain,
+            &mut self.utxos,
+            &mut write,
+            Some(&mut self.mempool),
+            block,
+        )?;
+        let checkpointed = record_tip(&mut write, &mut self.chain, self.checkpoint_blocks)
+            .and_then(|checkpointed| {
+                self.store.append(block)?;
+                write.commit()?;
+                Ok(checkpointed)
+            })
+            .map_err(|source| NodeError::Archive {
+                height,
+                source: Box::new(source),
+            })?;
+        if checkpointed {
+            self.chain.checkpointed(actor_base(&self.db));
+        }
+        // The rebase drops what the block spent, but a transaction that
+        // spends nothing stays valid, so the block's own transactions are
+        // taken out by id: the pool must not offer them again.
+        let confirmed: BTreeSet<[u8; 32]> = txindex::at_height(&self.db.read()?, height)?
+            .iter()
+            .map(|txid| txid.0)
+            .collect();
+        if self
+            .mempool
+            .entries()
+            .any(|entry| confirmed.contains(&entry.txid().0))
+        {
+            let rest: Vec<(TxID, Vec<u8>)> = self
+                .mempool
+                .entries()
+                .filter(|entry| !confirmed.contains(&entry.txid().0))
+                .map(|entry| Ok((entry.txid(), entry.transaction().to_bytes()?)))
+                .collect::<Result<_, CellError>>()?;
+            self.mempool.clear();
+            self.readmit(&rest);
+        }
+        self.settle_received()?;
+        Ok(hash)
+    }
+
+    /// The ids of the transactions waiting in the mempool.
+    pub fn pending_txids(&self) -> Vec<TxID> {
+        self.mempool.entries().map(|entry| entry.txid()).collect()
+    }
+
+    /// A transaction waiting in the mempool, as it would be submitted.
+    pub fn pending_tx(&self, txid: &TxID) -> Result<Option<Vec<u8>>, NodeError> {
+        self.mempool
+            .entries()
+            .find(|entry| entry.txid() == *txid)
+            .map(|entry| entry.transaction().to_bytes())
+            .transpose()
+            .map_err(NodeError::Cell)
     }
 
     /// Mints the next block from whatever the mempool holds.
@@ -968,7 +1320,14 @@ impl Node {
         // The pool is already drained, so an error here would take every
         // candidate with it — and the minter treats a failed build as
         // recoverable and keeps ticking. Put them all back first.
-        let (block, taken, mut dropped) = match self.build_next(core, height, &candidates) {
+        // The time of the core block, as the indexer first gave it, so a retry
+        // stamps the same; never before the last time below, which the chain refuses.
+        // The indexer counts seconds, a header milliseconds.
+        let time = anchor
+            .time
+            .saturating_mul(1000)
+            .max(self.chain.last_time().unwrap_or(0));
+        let (block, taken, mut dropped) = match self.build_next(core, time, height, &candidates) {
             Ok(built) => built,
             Err(error) => {
                 let restored = self.readmit(&candidates);
@@ -994,21 +1353,30 @@ impl Node {
                 source: Box::new(source.into()),
             })?;
 
-        let (hash, rebase) = connect_block(
-            &mut self.chain,
-            &mut self.utxos,
-            &mut self.txindex,
-            &mut self.outputs,
-            &mut self.cold,
-            Some(&mut self.mempool),
-            &block,
-            Some(anchor.time),
-        )
-        .map_err(|source| NodeError::Archive {
-            height,
-            source: Box::new(source),
-        })?;
-        self.settle_received();
+        let ((hash, rebase), checkpointed) = self
+            .db
+            .write()
+            .map_err(NodeError::from)
+            .and_then(|mut write| {
+                let connected = connect_block(
+                    &mut self.chain,
+                    &mut self.utxos,
+                    &mut write,
+                    Some(&mut self.mempool),
+                    &block,
+                )?;
+                let checkpointed = record_tip(&mut write, &mut self.chain, self.checkpoint_blocks)?;
+                write.commit()?;
+                Ok((connected, checkpointed))
+            })
+            .map_err(|source| NodeError::Archive {
+                height,
+                source: Box::new(source),
+            })?;
+        if checkpointed {
+            self.chain.checkpointed(actor_base(&self.db));
+        }
+        self.settle_received()?;
 
         dropped += rebase.dropped;
         println!(
@@ -1021,17 +1389,21 @@ impl Node {
 
     /// Hands each confirmed transaction its admission time, and forgets the
     /// times of transactions that left the pool without confirming.
-    #[cfg(any(test, feature = "devnet"))]
-    fn settle_received(&mut self) {
+    fn settle_received(&mut self) -> Result<(), NodeError> {
         let pending: BTreeSet<[u8; 32]> =
             self.mempool.entries().map(|entry| entry.txid().0).collect();
-        for (txid, time) in std::mem::take(&mut self.received) {
-            if pending.contains(&txid) {
-                self.received.insert(txid, time);
-            } else {
-                self.txindex.set_received(&TxID(txid), time);
+        let (waiting, left): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut self.received)
+            .into_iter()
+            .partition(|(txid, _)| pending.contains(txid));
+        self.received = waiting;
+        if !left.is_empty() {
+            let mut write = self.db.write()?;
+            for (txid, time) in left {
+                txindex::set_received(&mut write, &TxID(txid), time)?;
             }
+            write.commit()?;
         }
+        Ok(())
     }
 
     /// Builds the largest prefix of `candidates` that fits in a block.
@@ -1042,13 +1414,19 @@ impl Node {
     fn build_next(
         &mut self,
         core: [u8; 32],
+        time: u64,
         height: u64,
         candidates: &[(TxID, Vec<u8>)],
     ) -> Result<(Block, usize, usize), NodeError> {
         let mut take = candidates.len();
         loop {
             let transactions = self.decode_batch(&candidates[..take])?;
-            match self.chain.build_block(core, transactions) {
+            match self.chain.build_block_at(
+                core,
+                flamechain::Slot::default(),
+                Some(time),
+                transactions,
+            ) {
                 Ok(block) => return Ok((block, take, 0)),
                 // Too much for one block: halve and try again. The rest are
                 // put back by the caller. Both shapes have to be caught —
@@ -1061,7 +1439,12 @@ impl Node {
                 // Anything else is one bad transaction somewhere in the
                 // batch, and one bad transaction must never halt minting.
                 Err(error) => {
-                    let block = self.chain.build_block(core, Vec::new())?;
+                    let block = self.chain.build_block_at(
+                        core,
+                        flamechain::Slot::default(),
+                        Some(time),
+                        Vec::new(),
+                    )?;
                     // Said only once the empty block is a fact.
                     for (txid, _) in &candidates[..take] {
                         eprintln!(
@@ -1077,7 +1460,6 @@ impl Node {
 
     /// Offers a slice of the byte snapshot back to the mempool, and says
     /// how many it took. Anything refused is gone, and says so.
-    #[cfg(any(test, feature = "devnet"))]
     fn readmit(&mut self, candidates: &[(TxID, Vec<u8>)]) -> usize {
         let height = self.chain.height().saturating_add(1);
         candidates
@@ -1110,7 +1492,7 @@ impl Node {
 
 /// The predicate payments to a receiving or tracking address are locked
 /// by: `Predicate::opaque(S)`, the rule `flamepayments` builds outputs with.
-fn address_predicate(text: &str, network: Network) -> Result<[u8; 32], NodeError> {
+fn address_predicate(text: &str, network: Network) -> Result<[u8; POINT_LEN], NodeError> {
     predicate_of(text, network).map_err(|error| {
         // `flamekd` reports a foreign network as a bad encoding; an address
         // that decodes for the other network is well formed, just not ours.
@@ -1129,7 +1511,7 @@ fn address_predicate(text: &str, network: Network) -> Result<[u8; 32], NodeError
 }
 
 /// [`address_predicate`] for one network, with `flamekd`'s own error.
-fn predicate_of(text: &str, network: Network) -> Result<[u8; 32], flamekd::Error> {
+fn predicate_of(text: &str, network: Network) -> Result<[u8; POINT_LEN], flamekd::Error> {
     // A receiving address is a tracking address with an encryption key
     // appended, so length alone says which one was meant, and the error
     // names the right one.
@@ -1142,11 +1524,11 @@ fn predicate_of(text: &str, network: Network) -> Result<[u8; 32], flamekd::Error
 }
 
 /// The length of a tracking address on either network.
-const TRACKING_ADDRESS_CHARS: usize = 60;
+const TRACKING_ADDRESS_CHARS: usize = 98;
 
 /// An output's note: the entry right after it in its log, when that entry
 /// is `Data`, byte for byte.
-fn note_after(entries: &[TxEntry], index: usize) -> Option<Vec<u8>> {
+pub(crate) fn note_after(entries: &[TxEntry], index: usize) -> Option<Vec<u8>> {
     match entries.get(index + 1) {
         Some(TxEntry::Data(note)) => Some(note.clone()),
         _ => None,
@@ -1195,6 +1577,221 @@ fn mempool_policy(params: ChainParams, minimum_fee: u64) -> MempoolPolicy {
     }
 }
 
+/// The snapshot at `path`, `snapshot.bin`: a `u64` little-endian length, the block header's bytes, then the state
+/// as [`Blockchain::snapshot`] encodes it. `None` if there is none.
+fn read_snapshot(
+    path: &std::path::Path,
+    params: ChainParams,
+) -> Result<Option<(flamechain::BlockHeader, Vec<u8>)>, NodeError> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    snapshot_from_bytes(&bytes, params).map(Some)
+}
+
+/// A header and the state at its block, as `snapshot.bin` and a checkpoint keep them.
+fn snapshot_from_bytes(
+    bytes: &[u8],
+    params: ChainParams,
+) -> Result<(flamechain::BlockHeader, Vec<u8>), NodeError> {
+    let malformed = || NodeError::Cell(CellError::InvalidFormat);
+    let (length, rest) = bytes.split_first_chunk::<8>().ok_or_else(malformed)?;
+    let length = usize::try_from(u64::from_le_bytes(*length)).map_err(|_| malformed())?;
+    if length > rest.len() {
+        return Err(malformed());
+    }
+    let (header, state) = rest.split_at(length);
+    let header = flamechain::BlockHeader::from_bytes_bounded(header, params.version)?;
+    Ok((header, state.to_vec()))
+}
+
+/// The bytes [`snapshot_from_bytes`] reads: a `u64` little-endian length, the header's bytes, then the state.
+fn snapshot_bytes(header: &flamechain::BlockHeader, state: &[u8]) -> Result<Vec<u8>, NodeError> {
+    let header = header.to_bytes()?;
+    let mut bytes = Vec::with_capacity(8 + header.len() + state.len());
+    bytes.extend_from_slice(&(header.len() as u64).to_le_bytes());
+    bytes.extend_from_slice(&header);
+    bytes.extend_from_slice(state);
+    Ok(bytes)
+}
+
+/// The table of what the database is at: its tip and its checkpoint.
+const META: Table = Table("meta");
+/// The height of the block the database is at, big-endian.
+const TIP: &[u8] = b"tip";
+/// The last checkpoint of the chain's state: its header and the head of its state, as [`snapshot_bytes`] puts them.
+const CHECKPOINT: &[u8] = b"checkpoint";
+/// Each actor as of the last checkpoint, by id: the envelope of its cells. A checkpoint writes the actors touched
+/// since the one before, and takes out those gone.
+pub(crate) const ACTORS: Table = Table("actors");
+/// The cells of the actor trie the checkpoints wrote, by id: each one's record. Kept once written: a trie written
+/// later shares those it did not change.
+const ACTOR_TRIE: Table = Table("actor_trie");
+/// The leases as of the last checkpoint, by the height they end at (big-endian): each actor's id and its units
+/// (big-endian), in order of id.
+const EXPIRIES: Table = Table("expiries");
+
+/// The height of the block the database is at; none for a database not set up yet.
+fn read_tip(read: &impl Read) -> Result<Option<u64>, NodeError> {
+    read.get(META, TIP)?
+        .map(|bytes| {
+            <[u8; 8]>::try_from(bytes.as_slice())
+                .map(u64::from_be_bytes)
+                .map_err(|_| NodeError::Database("a malformed tip".into()))
+        })
+        .transpose()
+}
+
+/// The actors as the checkpoints in a database left them, read as the chain needs them.
+pub(crate) struct DbActors(pub(crate) Arc<Redb>);
+
+/// The base of a chain whose checkpoints `db` holds.
+fn actor_base(db: &Arc<Redb>) -> Arc<dyn ActorBase> {
+    Arc::new(DbActors(Arc::clone(db)))
+}
+
+fn base_error(error: impl std::fmt::Display) -> BaseError {
+    BaseError(error.to_string())
+}
+
+impl ActorBase for DbActors {
+    fn actor(&self, id: &[u8; 32]) -> Result<Option<Vec<u8>>, BaseError> {
+        self.0
+            .read()
+            .and_then(|read| read.get(ACTORS, id))
+            .map_err(base_error)
+    }
+
+    fn cell(&self, id: &[u8; 32]) -> Result<Option<Vec<u8>>, BaseError> {
+        self.0
+            .read()
+            .and_then(|read| read.get(ACTOR_TRIE, id))
+            .map_err(base_error)
+    }
+
+    fn actors(&self, visit: &mut dyn FnMut([u8; 32], &[u8]) -> bool) -> Result<(), BaseError> {
+        let read = self.0.read().map_err(base_error)?;
+        let mut malformed = false;
+        read.scan(
+            ACTORS,
+            &[],
+            &mut |key, value| match <[u8; 32]>::try_from(key) {
+                Ok(id) => visit(id, value),
+                Err(_) => {
+                    malformed = true;
+                    false
+                }
+            },
+        )
+        .map_err(base_error)?;
+        if malformed {
+            return Err(base_error("a malformed actor id"));
+        }
+        Ok(())
+    }
+
+    fn expiries(&self) -> Result<Vec<(u64, ExpiryBucket)>, BaseError> {
+        let read = self.0.read().map_err(base_error)?;
+        let mut expiries = Vec::new();
+        let mut malformed = false;
+        read.scan(EXPIRIES, &[], &mut |key, value| {
+            let height = <[u8; 8]>::try_from(key).map(u64::from_be_bytes);
+            let (entries, rest) = value.as_chunks::<40>();
+            match (height, rest.is_empty()) {
+                (Ok(height), true) => {
+                    let bucket = entries
+                        .iter()
+                        .map(|entry| {
+                            let (id, units) = entry.split_at(32);
+                            (
+                                id.try_into().expect("32 bytes"),
+                                u64::from_be_bytes(units.try_into().expect("8 bytes")),
+                            )
+                        })
+                        .collect();
+                    expiries.push((height, bucket));
+                    true
+                }
+                _ => {
+                    malformed = true;
+                    false
+                }
+            }
+        })
+        .map_err(base_error)?;
+        if malformed {
+            return Err(base_error("a malformed lease entry"));
+        }
+        Ok(expiries)
+    }
+}
+
+/// The last checkpoint of the chain's state: its header and the head of the state, if there is one.
+fn read_checkpoint(
+    read: &impl Read,
+    params: ChainParams,
+) -> Result<Option<(flamechain::BlockHeader, Vec<u8>)>, NodeError> {
+    read.get(META, CHECKPOINT)?
+        .map(|bytes| snapshot_from_bytes(&bytes, params))
+        .transpose()
+}
+
+/// Records `chain`'s tip as the database's, in the write of its block; and its state as the checkpoint, at a height
+/// `every` divides: the head, and what changed in the actors since the last checkpoint. Whether it did: once the write
+/// is committed, the chain is told ([`Blockchain::checkpointed`]).
+fn record_tip(
+    write: &mut impl Write,
+    chain: &mut Blockchain,
+    every: u64,
+) -> Result<bool, NodeError> {
+    let height = chain.height();
+    write.put(META, TIP, &height.to_be_bytes())?;
+    if !height.is_multiple_of(every) {
+        return Ok(false);
+    }
+    let checkpoint = chain.take_checkpoint()?;
+    write_checkpoint(write, chain.header(), &checkpoint)?;
+    Ok(true)
+}
+
+/// Writes `checkpoint`, of the block of `header`, over the last: its head with the header, each actor touched and
+/// none of an actor gone, the new cells of the actor trie, and the leases of each height that changed.
+pub(crate) fn write_checkpoint(
+    write: &mut impl Write,
+    header: &flamechain::BlockHeader,
+    checkpoint: &Checkpoint,
+) -> Result<(), NodeError> {
+    for (id, envelope) in &checkpoint.actors {
+        match envelope {
+            Some(envelope) => write.put(ACTORS, id, envelope)?,
+            None => write.delete(ACTORS, id)?,
+        }
+    }
+    for (id, record) in &checkpoint.cells {
+        write.put(ACTOR_TRIE, id, record)?;
+    }
+    for (height, bucket) in &checkpoint.expiries {
+        if bucket.is_empty() {
+            write.delete(EXPIRIES, &height.to_be_bytes())?;
+        } else {
+            let entries: Vec<u8> = bucket
+                .iter()
+                .flat_map(|(id, units)| id.iter().copied().chain(units.to_be_bytes()))
+                .collect();
+            write.put(EXPIRIES, &height.to_be_bytes(), &entries)?;
+        }
+    }
+    write.put(META, CHECKPOINT, &snapshot_bytes(header, &checkpoint.head)?)?;
+    Ok(())
+}
+
+/// The time of the block at `height`, if the indexer knew it.
+fn block_time_in(read: &impl Read, height: u64) -> Result<Option<u64>, NodeError> {
+    Ok(txindex::block(read, height)?.and_then(|block| block.time))
+}
+
 /// The chain a genesis file describes.
 ///
 /// Seeded with the allocations on a devnet build; empty otherwise, because
@@ -1219,21 +1816,69 @@ fn build_chain(
     Ok((Blockchain::new(params)?, None))
 }
 
+/// The summary of an execution of `kind`, its log's entries `entries`: of an internal one, `received` the
+/// execution that sent its message and the message's target, and `error` why it failed if it did.
+///
+/// # Errors
+///
+/// If the kind, the message and the error do not agree.
+pub(crate) fn summarize(
+    txid: TxID,
+    kind: ExecutionKind,
+    entries: &[TxEntry],
+    received: Option<(TxId, ActorId)>,
+    error: Option<&str>,
+) -> Result<TransactionSummary, ChainError> {
+    let locktime = match entries.first() {
+        Some(TxEntry::Header(header)) => header.locktime,
+        _ => 0,
+    };
+    let (mut inputs, mut outputs, mut messages, mut fees) = (0, 0, 0, 0u128);
+    for entry in entries {
+        match entry {
+            TxEntry::Input(_) => inputs += 1,
+            TxEntry::Output(_) => outputs += 1,
+            TxEntry::Fee(q) => fees += u128::from(*q),
+            TxEntry::Send(_) => messages += 1,
+            _ => {}
+        }
+    }
+    let execution = match (kind, received, error) {
+        (ExecutionKind::External, None, None) => ExecutionData::External,
+        (ExecutionKind::Internal, Some((parent, actor)), None) => {
+            ExecutionData::Internal { parent, actor }
+        }
+        (ExecutionKind::InternalFailed, Some((parent, actor)), Some(error)) => {
+            ExecutionData::InternalFailed {
+                parent,
+                actor,
+                error: error.to_owned(),
+            }
+        }
+        _ => return Err(ChainError::InvalidEffectLog),
+    };
+    Ok(TransactionSummary {
+        id: TxId(txid.0),
+        execution,
+        fee_sparks: fees.to_string(),
+        inputs,
+        outputs,
+        messages,
+        locktime,
+    })
+}
+
 /// Applies one block to the chain and to everything the chain forgets.
 ///
 /// One function for minting and for replay, so an archived chain and a live
 /// one cannot drift apart. `mempool` is `None` during replay, where no pool
 /// exists yet. `time` is the core block's, as the indexer reported it.
-#[allow(clippy::too_many_arguments)]
 fn connect_block(
     chain: &mut Blockchain,
     utxos: &mut UtxoSet,
-    txindex: &mut TxIndex,
-    outputs: &mut OutputIndex,
-    cold: &mut ColdStore,
+    write: &mut impl Write,
     mempool: Option<&mut Mempool>,
     block: &Block,
-    time: Option<u64>,
 ) -> Result<(BlockHash, RebaseReport), NodeError> {
     // 1. `connect` reports only `ExecutionRecord { kind, txid }`, so the
     //    effects are read through an observer during block validation.
@@ -1244,6 +1889,7 @@ fn connect_block(
     let size_bytes = block.to_bytes()?.len() as u64;
     let mut messages = BTreeMap::new();
     let mut staged: Vec<StagedTx> = Vec::new();
+    let mut externals = 0;
 
     // 2. Nothing is recorded before the chain has accepted the block.
     let applied = chain.connect_with_observer(block, |record, log, error| {
@@ -1251,10 +1897,7 @@ fn connect_block(
 
         let mut changes = Vec::new();
         let mut received = None;
-        let mut inputs = 0;
-        let mut output_count = 0;
-        let mut sends = 0;
-        let mut fees = 0u128;
+        let mut sender = None;
 
         // 3. In log order, not inputs then outputs: a contract created and
         //    spent inside one block has to end up spent, and two passes
@@ -1262,18 +1905,12 @@ fn connect_block(
         //    entry after it when that entry is `Data`: the output's note,
         //    kept byte for byte and never parsed here.
         let entries = log.entries();
-        let locktime = match entries.first() {
-            Some(TxEntry::Header(header)) => header.locktime,
-            _ => 0,
-        };
         for (index, entry) in entries.iter().enumerate() {
             match entry {
                 TxEntry::Input(id) => {
-                    inputs += 1;
                     changes.push(UtxoEffect::Input(*id));
                 }
                 TxEntry::Output(contract) => {
-                    output_count += 1;
                     let id = contract.id();
                     changes.push(UtxoEffect::Output {
                         id,
@@ -1282,42 +1919,25 @@ fn connect_block(
                         note: note_after(entries, index),
                     });
                 }
-                TxEntry::Fee(q) => fees += u128::from(*q),
                 TxEntry::Send(m) => {
-                    sends += 1;
                     let target = ActorId(m.target.to_hash());
-                    messages.insert(m.id().0, (TxId(txid.0), target));
+                    messages.insert(m.id().0, (TxId(txid.0), target, staged.len()));
                 }
                 TxEntry::Receive(id) => {
-                    received = Some(messages.remove(id).ok_or(ChainError::InvalidEffectLog)?);
+                    let (parent, actor, at) =
+                        messages.remove(id).ok_or(ChainError::InvalidEffectLog)?;
+                    received = Some((parent, actor));
+                    sender = Some(at);
                 }
                 _ => {}
             }
         }
 
-        let execution = match (record.kind, received, error) {
-            (ExecutionKind::External, None, None) => ExecutionData::External,
-            (ExecutionKind::Internal, Some((parent, actor)), None) => {
-                ExecutionData::Internal { parent, actor }
-            }
-            (ExecutionKind::InternalFailed, Some((parent, actor)), Some(error)) => {
-                ExecutionData::InternalFailed {
-                    parent,
-                    actor,
-                    error: error.to_owned(),
-                }
-            }
-            _ => return Err(ChainError::InvalidEffectLog),
-        };
-        let summary = TransactionSummary {
-            id: TxId(txid.0),
-            execution,
-            fee_sparks: fees.to_string(),
-            inputs,
-            outputs: output_count,
-            messages: sends,
-            locktime,
-        };
+        let external = (record.kind == ExecutionKind::External).then(|| {
+            externals += 1;
+            externals - 1
+        });
+        let summary = summarize(txid, record.kind, entries, received, error)?;
 
         // 4. The log itself, for anyone who asks what this transaction did.
         staged.push(StagedTx {
@@ -1325,6 +1945,8 @@ fn connect_block(
             log: log_bytes(log)?,
             summary,
             changes,
+            external,
+            sender,
         });
         Ok(())
     })?;
@@ -1338,30 +1960,72 @@ fn connect_block(
     //    refund contract under the sender's refund predicate. That
     //    contract is real and in the accumulator, and this node can serve
     //    both a proof and a record for it.
-    //    The bytes go to `cold.bin` only now that the block is accepted. A
-    //    failed write leaves the indexes part-way through this block, which
-    //    the caller treats like any other failure after a connect: as fatal.
+    //    The records go into the block's write only now that the block is
+    //    accepted. A failure drops the write, and leaves the chain ahead of
+    //    the database, which the caller treats like any other failure after
+    //    a connect: as fatal.
     //    `index` is each execution's place among the block's, the order
     //    `staged`, and so `TxIndex::at_height`, keeps.
+    //    The blocks below gain this one's parent first, while every block
+    //    they keep is below it.
+    utxos.apply_history(write, &applied.history)?;
+    let records = flamechain::origin::Records::new(&applied.records)?;
+    // Each execution's log, and its place among the block's transactions if it is one: a sender's, for the origin
+    // of the execution it sent a message to.
+    let mut done: Vec<(Blob, Option<usize>)> = Vec::new();
     for (index, staged) in staged.into_iter().enumerate() {
         let StagedTx {
             txid,
             log,
             summary,
             changes,
+            external,
+            sender,
         } = staged;
+        let log_at = Blob::put(write, &log)?;
+        // What proves this transaction created its outputs, to a peer
+        // taking one of them from this node.
+        let origin = if changes
+            .iter()
+            .any(|change| matches!(change, UtxoEffect::Output { .. }))
+        {
+            let tx = external.map(|external| &block.transactions[external].tx);
+            // And what proves where an internal execution's message came from: the sender's origin, its log kept
+            // once.
+            if let Some(at) = sender {
+                let (sender_log, sender_external) = done[at];
+                let tx = sender_external.map(|external| &block.transactions[external].tx);
+                let proof = Blob::put(write, &records.origin(at, Vec::new(), tx)?.proof_bytes())?;
+                outputindex::set_sender(
+                    write,
+                    &txid,
+                    Origin {
+                        proof,
+                        log: sender_log,
+                    },
+                )?;
+            }
+            Some(Origin {
+                proof: Blob::put(write, &records.origin(index, log, tx)?.proof_bytes())?,
+                log: log_at,
+            })
+        } else {
+            None
+        };
+        done.push((log_at, external));
         for change in changes {
             match change {
                 UtxoEffect::Input(id) => {
-                    utxos.remove(&id);
-                    outputs.spend(
+                    utxos.spend(write, &id, height)?;
+                    outputindex::spend(
+                        write,
                         id,
                         SpendRecord {
                             height,
                             index: index as u32,
                             txid,
                         },
-                    );
+                    )?;
                 }
                 UtxoEffect::Output {
                     id,
@@ -1374,24 +2038,31 @@ fn connect_block(
                         index: index as u32,
                         txid,
                         predicate,
-                        contract: cold.put(&contract)?,
-                        note: note.map(|note| cold.put(&note)).transpose()?,
+                        contract: Blob::put(write, &contract)?,
+                        note: note.map(|note| Blob::put(write, &note)).transpose()?,
+                        // Seconds, as the indexer gave them; the header counts milliseconds.
+                        time: block.header.time.map(|time| time / 1000),
+                        origin,
                     };
-                    utxos.insert_transient(id);
-                    outputs.insert(id, output);
+                    utxos.insert_created(write, id, &block.header)?;
+                    outputindex::insert(write, id, &output)?;
                 }
             }
         }
-        txindex.insert(
+        txindex::insert(
+            write,
             txid,
-            TxRecord {
+            index as u32,
+            &TxRecord {
                 height,
                 block: block_id,
-                log: cold.put(&log)?,
+                // Seconds, as the indexer gave them; the header counts milliseconds.
+                time: block.header.time.map(|time| time / 1000),
+                log: log_at,
                 summary,
                 received_at: None,
             },
-        );
+        )?;
     }
 
     let internal = applied
@@ -1405,20 +2076,25 @@ fn connect_block(
         .filter(|r| r.kind == ExecutionKind::InternalFailed)
         .count() as u32;
 
-    txindex.insert_block(block_summary(
-        &block.header,
-        time,
-        block.transactions.len() as u32,
-        internal,
-        failed,
-        size_bytes,
-    ));
+    txindex::insert_block(
+        write,
+        &block_summary(
+            &block.header,
+            // Seconds, as the indexer gave them; the header counts milliseconds.
+            block.header.time.map(|time| time / 1000),
+            block.transactions.len() as u32,
+            internal,
+            failed,
+            size_bytes,
+        ),
+    )?;
 
     // 6. Every surviving proof moves to the new tip, and the ids this block
     //    inserted turn from `Transient` into `Committed`. After the removals,
     //    because a deleted leaf has no proof to lift; after the inserts,
     //    because a new id has to be in the map to be promoted.
-    utxos.apply_catchup(&applied.catchup)?;
+    utxos.apply_catchup(write, &applied.catchup)?;
+    utxos.keep_catchup(write, height, &applied.catchup, &applied.history)?;
 
     // 7. Whatever the mempool still holds is replayed on the new tip.
     let rebase = match mempool {
@@ -1442,19 +2118,23 @@ fn connect_block(
 }
 
 /// One execution as the observer saw it, before its bytes have a place in
-/// `cold.bin`.
+/// the database.
 struct StagedTx {
     txid: TxID,
     log: Vec<u8>,
     summary: TransactionSummary,
     changes: Vec<UtxoEffect>,
+    /// Its place among the block's transactions, if it is one.
+    external: Option<usize>,
+    /// Of an internal execution, the place among the block's executions of the one that sent its message.
+    sender: Option<usize>,
 }
 
 enum UtxoEffect {
     Input(ContractID),
     Output {
         id: ContractID,
-        predicate: [u8; 32],
+        predicate: [u8; POINT_LEN],
         contract: Vec<u8>,
         note: Option<Vec<u8>>,
     },
@@ -1481,6 +2161,7 @@ fn block_summary(
                 contracts: header.state.contracts.0,
                 actors: header.state.actors,
                 available_storage_units: header.state.available_storage_units,
+                blocks: header.state.blocks.0,
             },
         },
         time,
@@ -1560,6 +2241,9 @@ pub enum NodeError {
         /// Why.
         source: Box<NodeError>,
     },
+    /// A snapshot offered to a data directory that has a chain or a snapshot already, at this path.
+    #[error("{0} is there already: a snapshot goes into an empty data directory")]
+    NotEmpty(String),
     /// A genesis file with allocations, on a build that cannot have them.
     #[error("this build has no genesis allocations; rebuild with --features devnet")]
     DevnetRequired,
@@ -1583,12 +2267,18 @@ pub enum NodeError {
     /// This node's own encoding failed.
     #[error(transparent)]
     Cell(#[from] CellError),
+
+    #[error("coins: {0}")]
+    Coins(&'static str),
     /// The archive.
     #[error(transparent)]
     Store(#[from] StoreError),
-    /// `cold.bin`.
+    /// The database.
     #[error(transparent)]
-    Cold(#[from] ColdError),
+    Db(#[from] DbError),
+    /// The database is not what this node wrote.
+    #[error("the database: {0}")]
+    Database(String),
     /// The core indexer.
     #[error("core indexer: {0}")]
     Indexer(#[from] CoreError),

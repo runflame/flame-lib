@@ -17,11 +17,11 @@ use core::fmt;
 
 use aes_siv::siv::Aes128Siv;
 use aes_siv::KeyInit;
-use curve25519_dalek::ristretto::{CompressedRistretto, RistrettoPoint};
-use curve25519_dalek::scalar::Scalar as DalekScalar;
-use curve25519_dalek::traits::IsIdentity;
+use decaf448::decaf::{CompressedDecaf, DecafPoint};
+use decaf448::scalar::Scalar as DalekScalar;
+use decaf448::traits::IsIdentity;
 use flamekd::ReceivingAddress;
-use flamevm::{Contract, Scalar, Token, TxEntry, TxLog, Value};
+use flamevm::{Contract, Scalar, Token, TxEntry, TxLog, Value, POINT_LEN, SCALAR_LEN};
 use merlin::Transcript;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
@@ -30,16 +30,16 @@ use crate::builder::Opening;
 /// Byte 0 of every note this module writes.
 pub const NOTE_VERSION: u8 = 0x01;
 
-/// The longest memo a note carries: a note is `89 + N` bytes and travels as
+/// The longest memo a note carries: a note is `137 + N` bytes and travels as
 /// one Cell payload.
 pub const MEMO_MAX: usize = cells::MAX_CELL_PAYLOAD - NOTE_MIN;
 
 /// The version byte, `enc(R)` and the SIV tag: everything in front of the
 /// ciphertext.
-const HEADER_LEN: usize = 1 + 32 + 16;
+const HEADER_LEN: usize = 1 + POINT_LEN + 16;
 
 /// `LE64(qty) ++ enc(flv)`: the plaintext in front of the memo.
-const AMOUNT_LEN: usize = 8 + 32;
+const AMOUNT_LEN: usize = 8 + SCALAR_LEN;
 
 /// The shortest note: a version-1 note with an empty memo.
 const NOTE_MIN: usize = HEADER_LEN + AMOUNT_LEN;
@@ -135,8 +135,8 @@ pub fn open_note(
     }
 
     // 5.
-    let r_bytes = CompressedRistretto::from_slice(&note[1..33])
-        .expect("a 32-byte slice is a compressed point's length");
+    let r_bytes = CompressedDecaf::from_slice(&note[1..1 + POINT_LEN])
+        .expect("a 56-byte slice is a compressed point's length");
     let r_point = r_bytes.decompress().ok_or(NoteError::Malformed)?;
     if r_point.is_identity() {
         return Err(NoteError::Malformed);
@@ -153,7 +153,7 @@ pub fn open_note(
     let plaintext = Zeroizing::new(
         secrets
             .cipher()
-            .decrypt(core::iter::empty::<&[u8]>(), &note[33..])
+            .decrypt(core::iter::empty::<&[u8]>(), &note[1 + POINT_LEN..])
             .map_err(|_| NoteError::Undecryptable)?,
     );
 
@@ -166,7 +166,7 @@ pub fn open_note(
     let flv = Scalar::from_bytes(
         plaintext[8..AMOUNT_LEN]
             .try_into()
-            .expect("the length check leaves 32 bytes of flavor"),
+            .expect("the length check leaves 56 bytes of flavor"),
     )
     .ok_or(NoteError::Malformed)?;
     let memo = plaintext[AMOUNT_LEN..].to_vec();
@@ -245,7 +245,7 @@ pub fn outputs_with_notes(log: &TxLog) -> Vec<(&Contract, Option<&[u8]>)> {
 /// from these secrets leaves a copy behind when flamevm drops it.
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub(crate) struct Secrets {
-    pub(crate) x: CompressedRistretto,
+    pub(crate) x: CompressedDecaf,
     pub(crate) siv_key: [u8; 32],
     pub(crate) qty_blinding: DalekScalar,
     pub(crate) flv_blinding: DalekScalar,
@@ -255,13 +255,13 @@ impl Secrets {
     /// Both derivations of `payments.md` "Derivations", over the output's
     /// `R`, the recipient's `(S, V)`, and `X`.
     pub(crate) fn derive(
-        r: &CompressedRistretto,
-        s: &CompressedRistretto,
-        v: &CompressedRistretto,
-        x: &CompressedRistretto,
+        r: &CompressedDecaf,
+        s: &CompressedDecaf,
+        v: &CompressedDecaf,
+        x: &CompressedDecaf,
     ) -> Box<Secrets> {
         let mut secrets = Box::new(Secrets {
-            x: CompressedRistretto::default(),
+            x: CompressedDecaf::default(),
             siv_key: [0u8; 32],
             qty_blinding: DalekScalar::ZERO,
             flv_blinding: DalekScalar::ZERO,
@@ -275,9 +275,9 @@ impl Secrets {
     /// `flame.blinding`: the output's quantity and flavor blinding factors.
     fn derive_blinding_factors(
         &mut self,
-        r: &CompressedRistretto,
-        s: &CompressedRistretto,
-        v: &CompressedRistretto,
+        r: &CompressedDecaf,
+        s: &CompressedDecaf,
+        v: &CompressedDecaf,
     ) {
         let mut transcript = bound(b"flame.blinding", r, s, v, &self.x);
         self.qty_blinding = challenge_scalar(&mut transcript, b"qty");
@@ -286,12 +286,7 @@ impl Secrets {
 
     /// `flame.notekey.v1`: the note's AES-128-SIV key, CMAC half first,
     /// written straight into this allocation.
-    fn derive_note_key(
-        &mut self,
-        r: &CompressedRistretto,
-        s: &CompressedRistretto,
-        v: &CompressedRistretto,
-    ) {
+    fn derive_note_key(&mut self, r: &CompressedDecaf, s: &CompressedDecaf, v: &CompressedDecaf) {
         let mut transcript = bound(b"flame.notekey.v1", r, s, v, &self.x);
         transcript.challenge_bytes(b"siv_key", &mut self.siv_key);
     }
@@ -304,7 +299,7 @@ impl Secrets {
 }
 
 /// `X = k*P`, compressed. The uncompressed product is wiped too.
-fn shared_point(k: &DalekScalar, point: &RistrettoPoint) -> Zeroizing<CompressedRistretto> {
+fn shared_point(k: &DalekScalar, point: &DecafPoint) -> Zeroizing<CompressedDecaf> {
     let product = Zeroizing::new(k * point);
     Zeroizing::new(product.compress())
 }
@@ -312,10 +307,10 @@ fn shared_point(k: &DalekScalar, point: &RistrettoPoint) -> Zeroizing<Compressed
 /// A transcript that has bound `R`, `S`, `V` and `X`, in that order.
 fn bound(
     label: &'static [u8],
-    r: &CompressedRistretto,
-    s: &CompressedRistretto,
-    v: &CompressedRistretto,
-    x: &CompressedRistretto,
+    r: &CompressedDecaf,
+    s: &CompressedDecaf,
+    v: &CompressedDecaf,
+    x: &CompressedDecaf,
 ) -> Transcript {
     let mut transcript = Transcript::new(label);
     transcript.append_message(b"R", r.as_bytes());
@@ -325,9 +320,9 @@ fn bound(
     transcript
 }
 
-/// flamekd's `challenge_scalar`: 64 challenge bytes, reduced.
+/// flamekd's `challenge_scalar`: 112 challenge bytes, reduced.
 fn challenge_scalar(transcript: &mut Transcript, label: &'static [u8]) -> DalekScalar {
-    let mut wide = Zeroizing::new([0u8; 64]);
+    let mut wide = Zeroizing::new([0u8; 112]);
     transcript.challenge_bytes(label, wide.as_mut());
     DalekScalar::from_bytes_mod_order_wide(&wide)
 }
@@ -374,9 +369,9 @@ pub(crate) fn seal_plaintext(
 
 /// The sender's half of the exchange: `R = r*G`, `X = r*V`, and what they
 /// derive for this address.
-fn exchange(address: &ReceivingAddress, r: &DalekScalar) -> (CompressedRistretto, Box<Secrets>) {
+fn exchange(address: &ReceivingAddress, r: &DalekScalar) -> (CompressedDecaf, Box<Secrets>) {
     debug_assert!(*r != DalekScalar::ZERO, "r must be nonzero");
-    let r_bytes = RistrettoPoint::mul_base(r).compress();
+    let r_bytes = DecafPoint::mul_base(r).compress();
     let x = shared_point(r, address.viewing_key());
     let secrets = Secrets::derive(
         &r_bytes,
@@ -388,12 +383,12 @@ fn exchange(address: &ReceivingAddress, r: &DalekScalar) -> (CompressedRistretto
 }
 
 /// `0x01 ++ enc(R) ++ tag ++ ciphertext`.
-fn encrypt(r_bytes: &CompressedRistretto, secrets: &Secrets, plaintext: &[u8]) -> Vec<u8> {
+fn encrypt(r_bytes: &CompressedDecaf, secrets: &Secrets, plaintext: &[u8]) -> Vec<u8> {
     let sealed = secrets
         .cipher()
         .encrypt(core::iter::empty::<&[u8]>(), plaintext)
         .expect("with no associated data, AES-SIV encryption cannot fail");
-    let mut note = Vec::with_capacity(1 + 32 + sealed.len());
+    let mut note = Vec::with_capacity(1 + POINT_LEN + sealed.len());
     note.push(NOTE_VERSION);
     note.extend_from_slice(r_bytes.as_bytes());
     note.extend_from_slice(&sealed);

@@ -115,7 +115,7 @@ fn unspent_follows_an_address_through_the_mempool_and_into_a_block() {
         let entry = &confirmed.outputs[0];
         assert_eq!(entry.id.0, b_id);
         assert_eq!(entry.height, Some(1));
-        assert_eq!(entry.time, node.block_time(1));
+        assert_eq!(entry.time, node.block_time(1).expect("reads"));
         assert!(entry.time.is_some());
         assert_eq!(entry.received_at, None);
         let proof = crate::cells::proof_from_bytes(&entry.proof.as_ref().expect("a proof").0)

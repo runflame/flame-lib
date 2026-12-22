@@ -10,6 +10,9 @@
 #
 # KEEP=1, PORT (default 18547) and CARGO_BUILD_JOBS as in devnet.sh.
 port=18547
+# Slow enough that a payment is still pending when the payee looks: with
+# one-second blocks it is mined before that.
+interval=5
 source "$(dirname "${BASH_SOURCE[0]}")/devnet.sh"
 
 a=(--wallet "$dir/a.json")
@@ -26,7 +29,7 @@ v = json.load(sys.stdin)['items'][0][sys.argv[1]]
 print(' '.join(sorted(v)) if isinstance(v, list) else v)" "$key"
 }
 # A tracking address is a receiving address's first half.
-tracking() { echo "${1:0:60}"; }
+tracking() { echo "${1:0:98}"; }
 
 # The genesis allocation is under the seed a1 x 64.
 printf 'a1%.0s' $(seq 64) | "$wallet" "${a[@]}" restore --seed >/dev/null

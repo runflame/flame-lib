@@ -2,10 +2,10 @@
 //! per `NoteError`, and a wallet restored from its seed.
 //!
 //! The hex below is copied from `payments.md` "Test vectors" and nowhere
-//! else; the notes are split at the same 32-byte boundaries as there.
+//! else; the notes are split at the same 56-byte boundaries as there.
 
-use curve25519_dalek::ristretto::{CompressedRistretto, RistrettoPoint};
-use curve25519_dalek::scalar::Scalar as DalekScalar;
+use decaf448::decaf::{CompressedDecaf, DecafPoint};
+use decaf448::scalar::Scalar as DalekScalar;
 use flamechain::utreexo::Proof;
 use flamekd::{util, Network, ReceivingAddress};
 use flamevm::{
@@ -52,61 +52,60 @@ struct Vector {
 /// Payment with a memo: `m/35263'/1'/0'/0/0`.
 const PAYMENT: Vector = Vector {
     branch: util::RECEIVING,
-    address: "t1psxy35zgz289wuj33pm05vkl3sr40xp3ecdacw0dmuzu688wufwswqs2mci16nffdydssku2e5knfkchmr8vtr8y0dxvwr0w8j9j8rxw22tsxs3skplgjp",
-    v: "7b4ac2f41156ceb0d35a9631311fe799b2f5c258e36d4f7da7b36d0599ecf804",
-    r: "0101010101010101010101010101010101010101010101010101010101010101",
+    address: "t1p33f8237kyaftnka2gg68a5h2fl3rr0wxry09z98zqq3ym709accsehq7n83sshe96k0qt8rs0ktnmds5afxzpkm2crsdxu5i1nfya74ad8w04j70k7wf0vmtjw3wrd6cj0ge9eglhpqz6pqv8d6v4a3ll90erlns5r67y0ycglcpj858t690tgq3xlcay6aka",
+    v: "65263e9e178732d5be15a7e0d9fd2485fb92d3247e88b58643dc66c25c35399c5b5d2b9d803677421e400862ad4d2cfff766046f7727673f",
+    r: "0101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101",
     qty: 40000000000,
-    flv: "0100000000000000000000000000000000000000000000000000000000000000",
+    flv: "0100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
     memo: b"invoice 42",
-    s: "0c0c48d048128e5772518876fa32df8c07579831ce1bdc39eddf05cd1ceee25d",
-    big_v: "d4d29691b085b8acd2d34db17d8cec58ce47b4cc70dee3c8b238cce529703423",
-    big_r: "3e440469a098036d89ffb2d77a4542928f2f74c2b5769da7480736ace829dc10",
-    x: "fa3c8a0c613bb5c159d74ca95045846a59c443fa5897c3b4645a0ecb2980a836",
-    qty_blinding: "a4c09913a10fc47b6b6a3ba823b078e20808900d822758d31dfe8f9c3a39df0b",
-    flv_blinding: "414e5f225386ac298f99e42f858b307dd0b569ba0b2139f50975209d05712b0f",
-    siv_key: "fcbfb5bcb360103d22a8e7601bc81948f4621f170cbd9f433fdc15fecf6c3ff7",
-    c_qty: "8c5d58713758003e3a1bec088486046f59bf3dad7219a1633469d0bf9bbb6700",
-    c_flv: "38185a383a8984641e76d7490e98528beeddd4c25348f1d95e96353c25a9e51f",
-    tag: "d47cb53a92befd875389aa7600883e5c",
+    s: "0c6293aa3eb13a95cedd5211a3f697527f118dee30c8f288a71001126fcf2f718866e0f4cf1842f92eacf02ce383ecb9edb0a7526106db56",
+    big_v: "9a49df57ad3b9f5979f6f392f66d72745c36eb127a325ca3f70805a081876e995ec7ff2bf23fce141ebc479308fe0323d0ebd15eb40226fe",
+    big_r: "e08c7dd15b10c48974de0db7d08e4a8d5420dd71b07724b593b1a25285c38d281e8d7dd36d1c7d571a2893782c0c7a4e17eba6a502ef04f9",
+    x: "50de363de1dba6ab3fe4f408ee557b0e0259eb40846df01680020a721041054c2aaf3bde3ee783b19477e45f3bff5cacc8f01de8d168974f",
+    qty_blinding: "d3da03bdbe09146a1e801b1c087eea2064ae300cb40a1193c148ba627421067995c866ef4256bb5d6d9ee95808263af1244c1448a2653413",
+    flv_blinding: "7193f14d93a776cf4ad48323d4adb24f394bf29074a539a9e1de63ddf22d5ca56204eb1d7d388f9102ec985c64b98115d02b13ce40b48939",
+    siv_key: "53fa1e8edf606cae565b3152bf7b04c48a3b2b9e86bd07390e18390173a1874c",
+    c_qty: "e0c6cfa43c57bc5797be4dc194dd7be20c102b2c394eab7a6af08e990993e2ad03d163b901c136397b26584c9630c578bce3c7f72589e551",
+    c_flv: "fe437411e470b7b096a63c9aea8dd9965b4b542c11bcaa4a964f5f2e0af87ad1be6f1df6dc7854657851796d3863069fc68c962e7c515061",
+    tag: "cf7d49bd4436c91ec49c1ba4838e008c",
     note: concat!(
-        "013e440469a098036d89ffb2d77a4542928f2f74c2b5769da7480736ace829dc",
-        "10d47cb53a92befd875389aa7600883e5ceaa9693d564bfa2749451ac4a5acdc",
-        "1c8d458ab3cecdd2e620cc816089e8a22673e615ca6688bec17efcfa853bd789",
-        "d496c2",
+        "01e08c7dd15b10c48974de0db7d08e4a8d5420dd71b07724b593b1a25285c38d281e8d7dd36d1c7d571a2893782c0c7a4e17eba6a502ef04",
+        "f9cf7d49bd4436c91ec49c1ba4838e008c53cccf431e3d37e13e9ebfda838b8a7beed8aa24dbff6fd503dced6c0849e1b221d286b9a2254e",
+        "19350aaa9c04047094f658c3b4c24d9a623063c52aada5297b3802f2081b1368b96d9c",
     ),
 };
 
 /// Change, no memo: `m/35263'/1'/0'/1/0`.
 const CHANGE: Vector = Vector {
     branch: util::CHANGE,
-    address: "t1lrkq0dfkh4q83pxp96rp62a4tlnn3ajw9gafvhd2uyg5vv3kmslsmupuudi1jsfchad5fkfjgs6z8flt4z5myzmtmue7nkh5rs87fzay5xk5zdsspe08qm",
-    v: "f71608bf3cb3a0dd14548b346ff0895205c884b77cc2759f530a3c08f06af005",
-    r: "0202020202020202020202020202020202020202020202020202020202020200",
+    address: "t1u6svphqwzxstm2f8tj4al7fhg8vjxc45qjpnlgf2u55xmec20x7s0uzfgatmwm6aplf0z8wnr6sgegmh69v9kukxxczg6hjki1ds5m5pkvk24x2mnacg0jxvnaktn2dv3ydv3gt7237l89uksryh7qyn6fsqjpm7246qlprve43pjnlac6gzxzxdmcdv3w0xxl",
+    v: "2459eaa3b838406fd5648a90710fc56d7e5b6af16bb15e468ee2e5203189659ab908d1dfaefd6a87f0c3bb2bdda602574fd625e00cc84a22",
+    r: "0202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020200",
     qty: 99000000000,
-    flv: "0100000000000000000000000000000000000000000000000000000000000000",
+    flv: "0100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
     memo: b"",
-    s: "f8ec07b536bd407884c12e861d2bb55fe738f64e2a3a965daae111463236dc3f",
-    big_v: "94138bf5b44d932443423a7eba8a9b20b6bdf33e9daf41c0fe48ba4a1ad41361",
-    big_r: "94f918d7c467161ccf16f49e03541bb01c9613c1d5d9661251e4b09dc0d4df6f",
-    x: "62cb64914c21ac6d6a5bb3f7aa50fb1200a3255d648cc09b1ca85a41b8cf705c",
-    qty_blinding: "5bfe4512ffa637e18ca856667d1a7252f95647c6b2d62b3cb6d6123d8359e20c",
-    flv_blinding: "11aab0c5db0f826c5aa4594e13c8698d66fc740bf86dac05e17834364f433f07",
-    siv_key: "970f556ca15017adda4240dc7ff7e63025ee5c8e1f5d9624e2563479cb97529a",
-    c_qty: "68b16eb4d12328cae5a907d543f6ff3618a30c4011a9503296d7416d1975f669",
-    c_flv: "8e9dde6f51f4c670565d76810e73c5179653c576e3aec7b5f1e418add1e8943c",
-    tag: "269e9e0cda8e0b63207ca6e4ef90b8d5",
+    s: "e6a0c0dc0e11a0bda9275cabdff93741d92362b404833fa12ae5286de70a79bd07f0494757b76f5d0fd2f11dd31ea08ca377d1585b72c636",
+    big_v: "6c29ba06ccb2aa656e7dc21f23327db2e6a6b2246b2285f951f7ce5e5a0325fc024f4980241df955d03e11b33588653ff71a408c2337786b",
+    big_r: "88cc2a57682173123039bf5bf8074cc352830666d8ccb0841060b99d8c05c297dba5984ee7d1008d042c90951994a5c0163ef2ae95e83df1",
+    x: "e48b9ed0bbc3cfbc63c362e78a41be71b4840b206486b83ae764518cc4eb0a69b9ec825f5bbd92510156c507aa5774ec527cf2537f0f6919",
+    qty_blinding: "3aa3c13b28113b5cc1e96295ba8cf13d199a4bb2bea8fd97d015b7a2b174a1818691c30717ab12725490c27200e76a536c6dc30b27c5fb20",
+    flv_blinding: "cf7b698e903eb0b2af5461554c3a561cbdf4059914309c779444536c2af46ef1265fb3d4e0de084d9cc04e5586ec93bf044010c7c1742139",
+    siv_key: "d5515977d8e24b7bf53cba21196c77b1a2d8421982862333d0bcc359a8da6fb8",
+    c_qty: "74c12b04e26b540f1bb975b6fb4cbf3c0dcb85e932e48c9b5d055540a08c4708a7eec5ba325a9e0a81c62c09b72a6280efa96b4c44a7dbd0",
+    c_flv: "1c653ba4e956b5344de277bacee8a89c9640ff30e543cf600454fd84e326b16bbd1e291db7a4d2625e349ff1dc12d51326b912fd78067e8d",
+    tag: "290e511edad86ccdb7a3641309f06444",
     note: concat!(
-        "0194f918d7c467161ccf16f49e03541bb01c9613c1d5d9661251e4b09dc0d4df",
-        "6f269e9e0cda8e0b63207ca6e4ef90b8d58c3a010fde4de2174c7a96d403f52f",
-        "657f63b6cb0482814fd2e993170934740d2098c2b126cf72d0",
+        "0188cc2a57682173123039bf5bf8074cc352830666d8ccb0841060b99d8c05c297dba5984ee7d1008d042c90951994a5c0163ef2ae95e83d",
+        "f1290e511edad86ccdb7a3641309f064443aff153a07b59d594e78e7f54f0810b01288e638b62571c71db70cf2e36faa4202b6db73b4a900",
+        "6fd18c67512bb434b8ebb5147bccbc63a92106ee3da742a98e",
     ),
 };
 
-fn hex32(text: &str) -> [u8; 32] {
+fn hex32(text: &str) -> [u8; 56] {
     hex::decode(text)
         .expect("hex")
         .try_into()
-        .expect("32 bytes")
+        .expect("56 bytes")
 }
 
 /// Seals the vector's output from the sender's side, checks every derived
@@ -134,7 +133,7 @@ fn check(vector: &Vector) {
     let r = DalekScalar::from_canonical_bytes(hex32(vector.r)).expect("a canonical r");
     let sealed = seal(&address, &r, vector.qty, FLAME_FLAVOR, vector.memo);
     let secrets = &sealed.secrets;
-    let big_r = RistrettoPoint::mul_base(&r).compress();
+    let big_r = DecafPoint::mul_base(&r).compress();
     assert_eq!(hex::encode(big_r.as_bytes()), vector.big_r, "R");
     assert_eq!(hex::encode(secrets.x.as_bytes()), vector.x, "X");
     assert_eq!(
@@ -160,9 +159,9 @@ fn check(vector: &Vector) {
         vector.c_flv,
         "C_flv"
     );
-    assert_eq!(hex::encode(&sealed.note[33..49]), vector.tag, "tag");
+    assert_eq!(hex::encode(&sealed.note[57..73]), vector.tag, "tag");
     assert_eq!(hex::encode(&sealed.note), vector.note, "note");
-    assert_eq!(sealed.note.len(), 89 + vector.memo.len());
+    assert_eq!(sealed.note.len(), 137 + vector.memo.len());
 
     // Recipient. A contract cell encodes only the commitment points, so the
     // contract rebuilt from the opening has the published contract's id.
@@ -319,7 +318,7 @@ fn two_outputs_to_one_address_have_different_r() {
         .map(|(_, note)| note.expect("every output has a note"))
         .collect();
     assert_eq!(notes.len(), 2);
-    assert_ne!(notes[0][1..33], notes[1][1..33], "a fresh R per output");
+    assert_ne!(notes[0][1..57], notes[1][1..57], "a fresh R per output");
 
     // And both open: the recipient tells them apart by nothing but R.
     let v = account.viewing_key_at(util::RECEIVING, 1).expect("key");
@@ -342,13 +341,13 @@ fn an_identity_or_invalid_r_is_malformed() {
     paid.open(&paid.note).expect("the untouched note opens");
 
     let mut identity = paid.note.clone();
-    identity[1..33].copy_from_slice(CompressedRistretto::default().as_bytes());
+    identity[1..57].copy_from_slice(CompressedDecaf::default().as_bytes());
     assert_eq!(paid.open(&identity).unwrap_err(), NoteError::Malformed);
 
-    // Not a canonical field element, so no Ristretto encoding.
+    // Not a canonical field element, so no decaf448 encoding.
     let mut invalid = paid.note.clone();
-    invalid[1..33].copy_from_slice(&[0xff; 32]);
-    assert!(CompressedRistretto(hex32(&"ff".repeat(32)))
+    invalid[1..57].copy_from_slice(&[0xff; 56]);
+    assert!(CompressedDecaf(hex32(&"ff".repeat(56)))
         .decompress()
         .is_none());
     assert_eq!(paid.open(&invalid).unwrap_err(), NoteError::Malformed);
@@ -377,9 +376,9 @@ fn a_short_note_is_malformed() {
         NoteError::Malformed
     );
     assert_eq!(
-        paid.open(&paid.note[..88]).unwrap_err(),
+        paid.open(&paid.note[..136]).unwrap_err(),
         NoteError::Malformed,
-        "88 bytes is one short of an empty memo"
+        "136 bytes is one short of an empty memo"
     );
     assert_eq!(
         paid.open(&[0x02]).unwrap_err(),
@@ -397,7 +396,7 @@ fn a_non_canonical_flavor_is_malformed() {
 
     // Authentic, so only step 7 can refuse it.
     let mut plaintext = 5_000u64.to_le_bytes().to_vec();
-    plaintext.extend_from_slice(&[0xff; 32]);
+    plaintext.extend_from_slice(&[0xff; 56]);
     let note = seal_plaintext(&address, &r, &plaintext);
     assert_eq!(
         open_note(&contract, Some(&note), &address, &v).unwrap_err(),
@@ -640,7 +639,7 @@ fn outputs_appear_in_ascending_quantity_commitment_order() {
     last.qty = ALLOCATION - (0..4).map(|n| ALLOCATION / 5 + n).sum::<u64>();
     let log = transfer(&account, &specs, &mut rng(41));
 
-    let points: Vec<[u8; 32]> = outputs(&log)
+    let points: Vec<[u8; 56]> = outputs(&log)
         .iter()
         .map(|contract| match contract.payload() {
             Value::Token(token) => token.qty().to_point().to_bytes(),
@@ -678,7 +677,7 @@ fn one_generator_state_does_not_repeat_r_across_transfers() {
         )
         .expect("build");
         let (_, note) = output_to(unsigned.log(), &address);
-        note.expect("a note")[1..33].to_vec()
+        note.expect("a note")[1..57].to_vec()
     };
     let whole = [native_output(address, ALLOCATION)];
     let first = r_of(header(), &whole);

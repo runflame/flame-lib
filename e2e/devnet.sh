@@ -1,5 +1,6 @@
 # Sourced by the devnet scripts beside it: builds flamed and flamewallet,
-# starts a throwaway node with one-second blocks, points FLAMEWALLET_NODE
+# starts a throwaway node with one-second blocks (a script may set
+# `interval` to other seconds before sourcing), points FLAMEWALLET_NODE
 # at it, and defines the helpers the scripts check balances with. The node
 # is stopped and its scratch directory removed on exit; on a failure the
 # end of the node's log is printed first.
@@ -36,7 +37,7 @@ cat >"$dir/flamed.toml" <<TOML
 data_dir = "$dir/data"
 genesis = "$dir/genesis.json"
 rpc_bind = "127.0.0.1:$port"
-block_interval_secs = 1
+block_interval_secs = ${interval:-1}
 minimum_fee = 0
 TOML
 "$flamed" run --config "$dir/flamed.toml" >"$dir/node.log" 2>&1 &
@@ -51,10 +52,10 @@ done
 grep -q "serving JSON-RPC" "$dir/node.log" || { echo "FAIL: the node never served" >&2; exit 1; }
 
 # Native Flame's flavor, FLAME_FLAVOR = 1, as the wallet writes flavors.
-flame="01$(printf '0%.0s' $(seq 62))"
+flame="01$(printf '0%.0s' $(seq 110))"
 
 field() { python3 -c "import json,sys; v=json.load(sys.stdin); print(eval('v' + sys.argv[1]))" "$1"; }
-# The confirmed balance of one flavor (64 hex digits, or FLM), 0 if none.
+# The confirmed balance of one flavor (112 hex digits, or FLM), 0 if none.
 balance() {
     local flavor="$1"; shift
     [[ "$flavor" == FLM ]] && flavor="$flame"

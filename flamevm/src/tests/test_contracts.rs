@@ -270,7 +270,7 @@ fn contract_opcode_requires_seeded_anchor() {
     // (no prior `op_input` to seed it). `op_contract` must hard-fail.
     let script = ScriptBuilder::new()
         .push_int(7u64)
-        .push_point([0xaa; 32])
+        .push_point([0xaa; 56])
         .contract()
         .to_bytecode();
     let mut vm = vm_external_with_script(script);
@@ -283,7 +283,7 @@ fn contract_opcode_builds_a_contract_and_ratchets_anchor() {
     // Seed an anchor, then build a contract.
     let script = ScriptBuilder::new()
         .push_int(7u64)
-        .push_point([0xaa; 32])
+        .push_point([0xaa; 56])
         .contract()
         .to_bytecode();
     let mut vm = vm_with_script(script);
@@ -309,7 +309,7 @@ fn contract_opcode_rejects_non_portable_payload() {
     let script = ScriptBuilder::new()
         .push_literal(CellValue::from_bytes(Vec::<u8>::new()).unwrap()) // empty label
         .transcript() // → Merlin (non-portable)
-        .push_point([0xaa; 32])
+        .push_point([0xaa; 56])
         .contract()
         .to_bytecode();
     let mut vm = vm_with_script(script);
@@ -330,7 +330,7 @@ fn contract_constructor_rejects_nested_non_portable_payload() {
 
     assert!(matches!(
         Contract::new(
-            Predicate::opaque(CompressedRistretto([2u8; 32])),
+            Predicate::opaque(CompressedDecaf([2u8; 56])),
             Anchor([0u8; 32]),
             Value::Dict(outer),
         ),
@@ -343,7 +343,7 @@ fn contract_is_noncopyable_and_nondroppable() {
     // build contract, then dup → TypeNotCopyable
     let script = ScriptBuilder::new()
         .push_int(7u64)
-        .push_point([0xaa; 32])
+        .push_point([0xaa; 56])
         .contract()
         .dup_k(0)
         .to_bytecode();
@@ -357,7 +357,7 @@ fn contract_is_noncopyable_and_nondroppable() {
     // build contract, then drop → TypeNotDroppable
     let script = ScriptBuilder::new()
         .push_int(7u64)
-        .push_point([0xaa; 32])
+        .push_point([0xaa; 56])
         .contract()
         .drop_()
         .to_bytecode();
@@ -373,7 +373,7 @@ fn contract_is_noncopyable_and_nondroppable() {
 fn output_opcode_emits_to_txlog_without_pushing() {
     let script = ScriptBuilder::new()
         .push_int(7u64)
-        .push_point([0xaa; 32])
+        .push_point([0xaa; 56])
         .output()
         .to_bytecode();
     let mut vm = vm_with_script(script);
@@ -665,13 +665,13 @@ fn failed_open_restores_contract_and_explicit_bearers() {
 fn predicate_tree_new_validates_inputs() {
     // Empty programs → EmptyPredicateTree.
     let secret = DalekScalar::from(1u64);
-    let ik = (RISTRETTO_BASEPOINT_TABLE * &secret).compress();
+    let ik = (DECAF_BASEPOINT_TABLE * &secret).compress();
     assert!(matches!(
         PredicateTree::new(Some(ik), Vec::new(), TEST_BLINDING_KEY).unwrap_err(),
         VMError::EmptyPredicateTree
     ));
     // Garbage internal_key bytes → InvalidPoint.
-    let bad = CompressedRistretto([0xff; 32]); // not a valid Ristretto point
+    let bad = CompressedDecaf([0xff; 56]); // not a valid Ristretto point
     assert!(matches!(
         PredicateTree::new(Some(bad), vec![vec![0x1d]], TEST_BLINDING_KEY).unwrap_err(),
         VMError::InvalidPoint
@@ -779,7 +779,7 @@ fn multi_leaf_predicate_tampered_dispatcher_cannot_be_opened() {
 #[test]
 fn taproot_proof_for_out_of_range_index_errors() {
     let secret = DalekScalar::from(1u64);
-    let ik = (RISTRETTO_BASEPOINT_TABLE * &secret).compress();
+    let ik = (DECAF_BASEPOINT_TABLE * &secret).compress();
     let tree =
         PredicateTree::new(Some(ik), vec![vec![0x1d], vec![0x1c]], TEST_BLINDING_KEY).unwrap();
     assert!(matches!(
@@ -802,9 +802,9 @@ fn output_rejects_contract_as_payload_item() {
     // Build contract A, then attempt to put its handle in a new output payload.
     let script = ScriptBuilder::new()
         .push_int(5u64)
-        .push_point([0xaa; 32])
+        .push_point([0xaa; 56])
         .contract() // contract A → on stack
-        .push_point([0xbb; 32])
+        .push_point([0xbb; 56])
         .output()
         .to_bytecode();
     let mut vm = vm_with_script(script);
@@ -820,9 +820,9 @@ fn contract_opcode_rejects_contract_as_payload_item() {
     // Symmetric protection on the `contract` construction op.
     let script = ScriptBuilder::new()
         .push_int(5u64)
-        .push_point([0xaa; 32])
+        .push_point([0xaa; 56])
         .contract() // contract A
-        .push_point([0xbb; 32])
+        .push_point([0xbb; 56])
         .contract() // attempted outer contract
         .to_bytecode();
     let mut vm = vm_with_script(script);
@@ -839,12 +839,12 @@ fn output_rejects_dict_containing_a_contract() {
     // prevents the whole Dict from crossing an output boundary.
     let script = ScriptBuilder::new()
         .push_int(5u64)
-        .push_point([0xaa; 32])
+        .push_point([0xaa; 56])
         .contract() // contract A on stack
         .push_int(0u64) // key = 0
         .push_int(1u64) // 1 pair
         .dict() // non-portable Dict { 0: contractA }
-        .push_point([0xbb; 32])
+        .push_point([0xbb; 56])
         .output()
         .to_bytecode();
     let mut vm = vm_with_script(script);
@@ -1066,7 +1066,7 @@ fn input_then_output_anchor_chain() {
     assert_eq!(vm.last_anchor.unwrap().0, expected.0);
     let _consumed = vm.pop_value().unwrap().to_contract().unwrap();
     vm.push_value(Value::Scalar(Scalar::from(5u64)));
-    vm.push_value(Value::Point(Point::from_bytes([0xbb; 32])));
+    vm.push_value(Value::Point(Point::from_bytes([0xbb; 56])));
     vm.op_output().unwrap();
     assert!(vm.current_call.stack.is_empty());
     assert_eq!(vm.txlog.len(), 3);
@@ -1103,7 +1103,7 @@ fn external_tx_one_input_one_output_via_signtx() {
         .signtx()
         .drop_()
         .push_int(42u64)
-        .push_point([0xbb; 32])
+        .push_point([0xbb; 56])
         .output();
     let vm = run_external_workflow(program);
     assert!(vm.current_call.stack.is_empty());
@@ -1113,7 +1113,7 @@ fn external_tx_one_input_one_output_via_signtx() {
         panic!("expected output")
     };
     assert_int(output.payload(), Scalar::from(42u64));
-    assert_eq!(output.predicate.to_point().as_bytes(), &[0xbb; 32]);
+    assert_eq!(output.predicate.to_point().as_bytes(), &[0xbb; 56]);
     assert_eq!(output.anchor, left);
     assert_eq!(vm.last_anchor.unwrap(), right);
     assert_eq!(vm.deferred_sigs.len(), 1);
@@ -1165,10 +1165,10 @@ fn external_tx_two_inputs_two_outputs_via_open() {
         .verify()
         .drop_()
         .push_int(9u64)
-        .push_point([0xc1; 32])
+        .push_point([0xc1; 56])
         .output()
         .push_int(10u64)
-        .push_point([0xc2; 32])
+        .push_point([0xc2; 56])
         .output();
     let vm = run_external_workflow(p);
     assert!(vm.current_call.stack.is_empty());
@@ -1180,8 +1180,8 @@ fn external_tx_two_inputs_two_outputs_via_open() {
     };
     assert_int(out1.payload(), Scalar::from(9u64));
     assert_int(out2.payload(), Scalar::from(10u64));
-    assert_eq!(out1.predicate.to_point().as_bytes(), &[0xc1; 32]);
-    assert_eq!(out2.predicate.to_point().as_bytes(), &[0xc2; 32]);
+    assert_eq!(out1.predicate.to_point().as_bytes(), &[0xc1; 56]);
+    assert_eq!(out2.predicate.to_point().as_bytes(), &[0xc2; 56]);
     let (_, after_open) = Anchor(id2).split();
     let (first, after_first) = after_open.split();
     let (second, after_second) = after_first.split();
@@ -1280,7 +1280,7 @@ fn op_open_cs_blocked_when_external_context_false() {
     parent.snap_failure_values = vec![Value::Scalar(Scalar::ZERO)];
     // alloc is 0x62 — external-only CS op. push:0 + alloc + return.
     let child_kind = CallKind::ContractOpen {
-        predicate: Predicate::opaque(CompressedRistretto([0u8; 32])),
+        predicate: Predicate::opaque(CompressedDecaf([0u8; 56])),
         external_context: false,
         caller_id: None,
     };

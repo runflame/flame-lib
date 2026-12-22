@@ -117,7 +117,7 @@ impl Message {
 /// 2. `target` — canonical `ActorAddress`, including referenced witnesses.
 /// 3. `caller` — `0x00` for None, `0x01 ‖ canonical actor hash`
 ///    for Some.
-/// 4. `refund_predicate` — 32-byte compressed Ristretto.
+/// 4. `refund_predicate` — 56-byte compressed decaf448.
 /// 5. `gas` — little-endian u64.
 /// 6. `payload` — reference to one tagged portable Value.
 ///
@@ -166,12 +166,12 @@ impl CellDecode for Message {
 mod tests {
     use super::*;
 
-    use curve25519_dalek::ristretto::CompressedRistretto;
+    use decaf448::decaf::CompressedDecaf;
 
-    use crate::{ClearToken, Dict, FLAME_FLAVOR, Scalar};
+    use crate::{ClearToken, Dict, Scalar, FLAME_FLAVOR};
 
     fn dummy_predicate() -> Predicate {
-        Predicate::opaque(CompressedRistretto([0u8; 32]))
+        Predicate::opaque(CompressedDecaf([0u8; 56]))
     }
 
     fn fixture_message(anchor: Anchor) -> Message {

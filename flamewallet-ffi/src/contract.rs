@@ -11,7 +11,7 @@ use crate::transfer::Opening;
 pub struct ContractInfo {
     /// The 32-byte contract id.
     pub id: Vec<u8>,
-    /// The 32-byte compressed point it is locked with: what
+    /// The 56-byte compressed point it is locked with: what
     /// [`crate::Wallet::owns`] is asked about.
     pub predicate: Vec<u8>,
     pub value: ContractValue,
@@ -33,7 +33,7 @@ pub enum ContractValue {
     Other,
 }
 
-/// The flavor of flames, the native token, in the 32 bytes
+/// The flavor of flames, the native token, in the 56 bytes
 /// [`decode_contract`] and [`crate::Wallet::open_note`] give a flavor in.
 #[uniffi::export]
 pub fn native_flavor() -> Vec<u8> {
@@ -79,7 +79,7 @@ pub fn opening_matches(contract: Vec<u8>, opening: Opening) -> Result<bool, Flam
     let opening = opening.to_wallet()?;
     // The proof and key are never reached: the check is on the id alone.
     let placeholder = flamechain::utreexo::Proof::Transient;
-    let key = curve25519_dalek::scalar::Scalar::ZERO;
+    let key = decaf448::scalar::Scalar::ZERO;
     match InputSpec::confidential(&contract, &opening, placeholder, key) {
         Ok(_) => Ok(true),
         Err(flamepayments::BuilderError::OpeningMismatch) => Ok(false),

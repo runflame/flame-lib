@@ -16,7 +16,7 @@ use super::test_helpers::*;
 fn input_cell_contract_preserves_open_commitments() {
     let token = make_open_token(100, 7, 11, 13);
     let contract = Contract::new(
-        Predicate::opaque(CompressedRistretto([0xaa; 32])),
+        Predicate::opaque(CompressedDecaf([0xaa; 56])),
         Anchor([0x42; 32]),
         test_payload(vec![Value::Token(token)]),
     )
@@ -51,7 +51,7 @@ fn input_cell_contract_preserves_open_commitments() {
 fn input_cell_without_witness_yields_closed_commitments() {
     let token = make_open_token(100, 7, 11, 13);
     let contract = Contract::new(
-        Predicate::opaque(CompressedRistretto([0xaa; 32])),
+        Predicate::opaque(CompressedDecaf([0xaa; 56])),
         Anchor([0x42; 32]),
         test_payload(vec![Value::Token(token)]),
     )
@@ -86,13 +86,13 @@ fn input_cell_with_and_without_witness_yield_same_contract_id() {
     let token1 = make_open_token(100, 7, 11, 13);
     let token2 = make_open_token(100, 7, 11, 13);
     let contract1 = Contract::new(
-        Predicate::opaque(CompressedRistretto([0xaa; 32])),
+        Predicate::opaque(CompressedDecaf([0xaa; 56])),
         Anchor([0x42; 32]),
         test_payload(vec![Value::Token(token1)]),
     )
     .expect("payload is portable");
     let contract2 = Contract::new(
-        Predicate::opaque(CompressedRistretto([0xaa; 32])),
+        Predicate::opaque(CompressedDecaf([0xaa; 56])),
         Anchor([0x42; 32]),
         test_payload(vec![Value::Token(token2)]),
     )
@@ -130,7 +130,7 @@ fn input_cell_with_and_without_witness_yield_same_contract_id() {
 fn cell_contract_clone_preserves_contract() {
     let token = make_open_token(7, 11, 13, 17);
     let contract = Contract::new(
-        Predicate::opaque(CompressedRistretto([0xaa; 32])),
+        Predicate::opaque(CompressedDecaf([0xaa; 56])),
         Anchor([0x55; 32]),
         test_payload(vec![Value::Token(token)]),
     )

@@ -111,7 +111,7 @@ fn an_unspent_scan_entry_omits_its_spend() {
         id: ContractId([0x33; 32]),
         height: 1,
         txid: TxId([0x44; 32]),
-        predicate: PredicatePoint([0x55; 32]),
+        predicate: PredicatePoint([0x55; 56]),
         bytes: ContractEnvelope(vec![0xde, 0xad]),
         time: None,
         note: None,
@@ -156,7 +156,7 @@ fn a_pending_unspent_entry_trades_its_height_time_and_proof_for_received_at() {
             height: 1,
             contract_root: [0x22; 32],
         },
-        predicate: PredicatePoint([0x55; 32]),
+        predicate: PredicatePoint([0x55; 56]),
         outputs: vec![
             confirmed.clone(),
             UnspentEntry {
@@ -190,7 +190,7 @@ fn a_scan_entry_carries_its_note_as_base64_or_omits_it() {
         id: ContractId([0x33; 32]),
         height: 1,
         txid: TxId([0x44; 32]),
-        predicate: PredicatePoint([0x55; 32]),
+        predicate: PredicatePoint([0x55; 56]),
         bytes: ContractEnvelope(vec![0xde, 0xad]),
         time: Some(1_760_000_000),
         note: Some(NoteEnvelope(vec![0x01, 0x02, 0x03, 0xff])),
@@ -239,6 +239,7 @@ fn a_block_preserves_execution_categories_links_and_exact_fees() {
                     contracts: [0x55; 32],
                     actors: [0x44; 32],
                     available_storage_units: 8192,
+                    blocks: [0x88; 32],
                 },
             },
             time: Some(1_760_000_000),
@@ -273,7 +274,7 @@ fn a_block_preserves_execution_categories_links_and_exact_fees() {
                     "effects_root": "33".repeat(32),
                     "state": {
                         "contracts": "55".repeat(32), "actors": "44".repeat(32),
-                        "available_storage_units": 8192
+                        "available_storage_units": 8192, "blocks": "88".repeat(32)
                     }
                 },
                 "time": 1_760_000_000,
@@ -363,7 +364,7 @@ fn execution_data_is_nested_and_requires_each_variants_fields() {
 fn a_history_page_omits_what_does_not_apply() {
     let contract = HistoryContract {
         id: ContractId([0x33; 32]),
-        predicate: PredicatePoint([0x55; 32]),
+        predicate: PredicatePoint([0x55; 56]),
         bytes: ContractEnvelope(vec![0xde, 0xad]),
         note: None,
     };
@@ -376,7 +377,7 @@ fn a_history_page_omits_what_does_not_apply() {
         created: vec![contract.clone()],
         spent: vec![],
         others_spent: vec![Counterparty {
-            predicate: PredicatePoint([0x66; 32]),
+            predicate: PredicatePoint([0x66; 56]),
             address: None,
         }],
         others_created: vec![],
@@ -387,7 +388,7 @@ fn a_history_page_omits_what_does_not_apply() {
             height: 1,
             contract_root: [0x22; 32],
         },
-        predicates: vec![PredicatePoint([0x55; 32])],
+        predicates: vec![PredicatePoint([0x55; 56])],
         entries: vec![confirmed.clone()],
         older: None,
         newer: Some("newer:1:end:11:22".into()),

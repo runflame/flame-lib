@@ -8,12 +8,8 @@ members = [
     "cells",
     "readerwriter",
     "merkle",
-    "starsig",
     "flamekd",
-    "musig",
-    "spacesuit",
     "flamevm",
-    "btc-integration",
     "flamechain",
     "flamepayments",
     "flamewallet-ffi",
@@ -22,11 +18,25 @@ members = [
     "flamed",
     "flamebench",
     "flamewallet-cli",
-    "flame-chain-service",
-    "flame-minting",
-    "flame-storage",
-    "demo-consensus/backend",
+    "flame-node",
+    "flame-btc",
+    "deflagation",
+    "deflagation/bft",
+    "deflagation/noise",
+    "deflagation/quic",
+    "deflagation/ranker",
 ]
+
+
+# The cryptography over decaf448 (Ed448-Goldilocks): an external workspace,
+# pinned to a commit like every git source here. The Ristretto crates of the
+# same names left this workspace with the move to 448.
+[workspace.dependencies]
+decaf448 = { git = "https://github.com/runflame/flame448", rev = "5c6261b2920499676090b3c424c784ea317fa6c6", features = ["serde", "rand_core"] }
+bulletproofs = { git = "https://github.com/runflame/flame448", rev = "5c6261b2920499676090b3c424c784ea317fa6c6", features = ["yoloproofs"] }
+starsig = { git = "https://github.com/runflame/flame448", rev = "5c6261b2920499676090b3c424c784ea317fa6c6" }
+musig = { git = "https://github.com/runflame/flame448", rev = "5c6261b2920499676090b3c424c784ea317fa6c6" }
+spacesuit = { git = "https://github.com/runflame/flame448", rev = "5c6261b2920499676090b3c424c784ea317fa6c6" }
 
 # Use the runflame fork of merlin to enable its `dynamic-labels`
 # feature — lifts the upstream `&'static [u8]` label restriction so
@@ -56,5 +66,5 @@ strip = true
 [profile.dev.package.bulletproofs]
 opt-level = 3
 
-[profile.dev.package.curve25519-dalek]
+[profile.dev.package.decaf448]
 opt-level = 3

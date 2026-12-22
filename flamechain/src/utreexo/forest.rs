@@ -31,6 +31,8 @@ pub struct WorkForest {
 pub struct Catchup {
     forest: WorkForest,           // forest that stores the inner nodes
     map: HashMap<Hash, Position>, // node hash -> new position offset for this node
+    /// The nodes of the forest before the update that it destroyed: every one above a leaf it deleted.
+    gone: Vec<Hash>,
 }
 
 /// Represents an error in proof creation, verification, or parsing.
@@ -152,6 +154,122 @@ impl Decodable for Proof {
             }
             _ => Err(ReadError::InvalidFormat),
         }
+    }
+}
+
+/// A catchup's bytes: its heap's checkpoint and nodes (each its level, hash, flags and children), the roots, the
+/// positions by node hash in hash order, and the nodes it destroyed. Kept by a node that lifts proofs across blocks.
+impl Encodable for Catchup {
+    fn encode(&self, writer: &mut impl Writer) -> Result<(), WriteError> {
+        let (checkpoint, nodes) = self.forest.heap.parts();
+        writer.write_u64(b"utreexo.catchup.checkpoint", checkpoint as u64)?;
+        writer.write_u64(b"utreexo.catchup.nodes", nodes.len() as u64)?;
+        for node in nodes {
+            writer.write_u8(b"utreexo.catchup.level", node.level as u8)?;
+            writer.write(b"utreexo.catchup.hash", &node.hash.0)?;
+            let flags = u8::from(node.modified) | u8::from(node.children.is_some()) << 1;
+            writer.write_u8(b"utreexo.catchup.flags", flags)?;
+            if let Some((left, right)) = node.children {
+                writer.write_u64(b"utreexo.catchup.left", left.at() as u64)?;
+                writer.write_u64(b"utreexo.catchup.right", right.at() as u64)?;
+            }
+        }
+        writer.write_u64(b"utreexo.catchup.roots", self.forest.roots.len() as u64)?;
+        for root in &self.forest.roots {
+            writer.write_u64(b"utreexo.catchup.root", root.at() as u64)?;
+        }
+        let mut map: Vec<_> = self.map.iter().collect();
+        map.sort_by_key(|(hash, _)| hash.0);
+        writer.write_u64(b"utreexo.catchup.positions", map.len() as u64)?;
+        for (hash, position) in map {
+            writer.write(b"utreexo.catchup.hash", &hash.0)?;
+            writer.write_u64(b"utreexo.catchup.position", *position)?;
+        }
+        writer.write_u64(b"utreexo.catchup.gone", self.gone.len() as u64)?;
+        for hash in &self.gone {
+            writer.write(b"utreexo.catchup.hash", &hash.0)?;
+        }
+        Ok(())
+    }
+}
+
+/// Reads [`Catchup`]'s bytes. Every index is in the heap and each node's children are below it there, so a catchup
+/// read can neither panic nor loop; the positions are in strict hash order and the levels under 64.
+impl Decodable for Catchup {
+    fn decode(reader: &mut impl Reader) -> Result<Self, ReadError> {
+        let count = |reader: &mut _, least: usize| -> Result<usize, ReadError> {
+            let count =
+                usize::try_from(Reader::read_u64(reader)?).map_err(|_| ReadError::InvalidFormat)?;
+            if count > Reader::remaining_bytes(reader) / least.max(1) {
+                return Err(ReadError::InsufficientBytes);
+            }
+            Ok(count)
+        };
+        let checkpoint =
+            usize::try_from(reader.read_u64()?).map_err(|_| ReadError::InvalidFormat)?;
+        let length = count(reader, 34)?;
+        let mut nodes = Vec::with_capacity(length);
+        for at in 0..length {
+            let level = usize::from(reader.read_u8()?);
+            let hash = Hash(reader.read_u8x32()?);
+            let flags = reader.read_u8()?;
+            if level >= 64 || flags > 3 {
+                return Err(ReadError::InvalidFormat);
+            }
+            let children = if flags & 2 != 0 {
+                let mut child = || -> Result<HeapIndex, ReadError> {
+                    let index = usize::try_from(reader.read_u64()?)
+                        .map_err(|_| ReadError::InvalidFormat)?;
+                    if index >= at {
+                        return Err(ReadError::InvalidFormat);
+                    }
+                    Ok(HeapIndex::new(index))
+                };
+                Some((child()?, child()?))
+            } else {
+                None
+            };
+            nodes.push(Node {
+                level,
+                hash,
+                modified: flags & 1 != 0,
+                children,
+            });
+        }
+        if checkpoint > nodes.len() {
+            return Err(ReadError::InvalidFormat);
+        }
+        let roots = (0..count(reader, 8)?)
+            .map(|_| {
+                let index =
+                    usize::try_from(reader.read_u64()?).map_err(|_| ReadError::InvalidFormat)?;
+                if index >= nodes.len() {
+                    return Err(ReadError::InvalidFormat);
+                }
+                Ok(HeapIndex::new(index))
+            })
+            .collect::<Result<Vec<_>, ReadError>>()?;
+        let mut map = HashMap::new();
+        let mut last: Option<[u8; 32]> = None;
+        for _ in 0..count(reader, 40)? {
+            let hash = reader.read_u8x32()?;
+            if last.is_some_and(|last| last >= hash) {
+                return Err(ReadError::InvalidFormat);
+            }
+            last = Some(hash);
+            map.insert(Hash(hash), reader.read_u64()?);
+        }
+        let gone = (0..count(reader, 32)?)
+            .map(|_| reader.read_u8x32().map(Hash))
+            .collect::<Result<Vec<_>, ReadError>>()?;
+        Ok(Self {
+            forest: WorkForest {
+                roots,
+                heap: Heap::from_parts(checkpoint, nodes),
+            },
+            map,
+            gone,
+        })
     }
 }
 
@@ -537,6 +655,7 @@ impl WorkForest {
         let catchup = Catchup {
             forest: new_work_forest,
             map: catchup_map,
+            gone: self.gone(),
         };
 
         (new_forest, catchup)
@@ -544,6 +663,23 @@ impl WorkForest {
 
     fn roots_iter<'a>(&'a self) -> impl DoubleEndedIterator<Item = &'a Node> + 'a {
         self.roots.iter().map(move |i| self.heap.get_ref(*i))
+    }
+
+    /// The hashes of the nodes marked modified: each deleted leaf and every node above it.
+    fn gone(&self) -> Vec<Hash> {
+        let mut gone = Vec::new();
+        let mut stack = self.roots.clone();
+        while let Some(index) = stack.pop() {
+            let node = self.heap.get_ref(index);
+            if node.modified {
+                gone.push(node.hash);
+                if let Some((left, right)) = node.children {
+                    stack.push(left);
+                    stack.push(right);
+                }
+            }
+        }
+        gone
     }
 }
 
@@ -630,6 +766,52 @@ impl Catchup {
             .0;
 
         Some(path)
+    }
+}
+
+/// A node of the forest after an update, as its [`Catchup`] holds it.
+pub(super) struct Joined {
+    pub(super) hash: Hash,
+    pub(super) level: u8,
+    /// The children the update made it with; none for a subtree it kept whole, or a leaf it inserted.
+    pub(super) children: Option<(Hash, Hash)>,
+    /// None for a root.
+    pub(super) parent: Option<Hash>,
+}
+
+impl Catchup {
+    /// The nodes of the forest before the update that it destroyed.
+    pub(super) fn gone(&self) -> &[Hash] {
+        &self.gone
+    }
+
+    /// Every node of the forest after the update, top down from each root, to the subtrees it kept whole and the
+    /// leaves it inserted, which come without children.
+    pub(super) fn joined(&self) -> Vec<Joined> {
+        let heap = &self.forest.heap;
+        let mut joined = Vec::new();
+        let mut stack: Vec<(HeapIndex, Option<Hash>)> = self
+            .forest
+            .roots
+            .iter()
+            .rev()
+            .map(|root| (*root, None))
+            .collect();
+        while let Some((index, parent)) = stack.pop() {
+            let node = heap.get_ref(index);
+            let children = node.children.map(|(left, right)| {
+                stack.push((right, Some(node.hash)));
+                stack.push((left, Some(node.hash)));
+                (heap.get_ref(left).hash, heap.get_ref(right).hash)
+            });
+            joined.push(Joined {
+                hash: node.hash,
+                level: node.level as u8,
+                children,
+                parent,
+            });
+        }
+        joined
     }
 }
 

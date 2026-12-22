@@ -9,21 +9,21 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::codec::{base64_newtype, hex32_newtype};
+use crate::codec::{base64_newtype, hex_newtype};
 
-hex32_newtype! {
+hex_newtype! {
     /// An actor hash.
-    ActorId;
+    ActorId: 32;
     /// A cell hash.
-    CellId;
+    CellId: 32;
     /// A block hash.
-    BlockId;
+    BlockId: 32;
     /// A transaction id.
-    TxId;
+    TxId: 32;
     /// A contract id.
-    ContractId;
+    ContractId: 32;
     /// A predicate's compressed point.
-    PredicatePoint;
+    PredicatePoint: 56;
 }
 
 base64_newtype! {
@@ -64,7 +64,7 @@ pub struct TipResult {
     /// Its height; genesis is 0.
     pub height: u64,
     /// The root of the contract accumulator at that tip.
-    #[serde(with = "crate::codec::hex32")]
+    #[serde(with = "crate::codec::hex")]
     pub contract_root: [u8; 32],
 }
 
@@ -106,7 +106,7 @@ pub struct ContractResult {
     /// Chain tip at which the spend status was read.
     pub tip: TipResult,
     /// Contract anchor, as hex.
-    #[serde(with = "crate::codec::hex32")]
+    #[serde(with = "crate::codec::hex")]
     pub anchor: [u8; 32],
     /// Public payload or available cells when some bodies are missing.
     /// Confidential tokens expose commitments only.
@@ -433,7 +433,7 @@ pub enum TxEntry {
     /// A received message.
     Receive {
         /// Message identifier.
-        #[serde(with = "crate::codec::hex32")]
+        #[serde(with = "crate::codec::hex")]
         message: [u8; 32],
     },
     /// A created contract.
@@ -443,7 +443,7 @@ pub enum TxEntry {
         /// Predicate that locks the contract.
         predicate: PredicatePoint,
         /// Contract anchor.
-        #[serde(with = "crate::codec::hex32")]
+        #[serde(with = "crate::codec::hex")]
         anchor: [u8; 32],
         /// Complete public payload, including available cells.
         payload: TxValue,
@@ -456,7 +456,7 @@ pub enum TxEntry {
         #[serde(with = "crate::codec::base64")]
         code: Vec<u8>,
         /// Code root hash.
-        #[serde(with = "crate::codec::hex32")]
+        #[serde(with = "crate::codec::hex")]
         code_hash: [u8; 32],
     },
     /// An actor state update.
@@ -464,7 +464,7 @@ pub enum TxEntry {
         /// Actor identifier.
         actor: ActorId,
         /// State root hash.
-        #[serde(with = "crate::codec::hex32")]
+        #[serde(with = "crate::codec::hex")]
         state_hash: [u8; 32],
         /// Saved state, including available cells.
         state: TxValue,
@@ -486,7 +486,7 @@ pub enum TxEntry {
         #[serde(with = "crate::codec::base64")]
         code: Vec<u8>,
         /// Code root hash.
-        #[serde(with = "crate::codec::hex32")]
+        #[serde(with = "crate::codec::hex")]
         code_hash: [u8; 32],
     },
     /// Removal of an actor.
@@ -497,14 +497,14 @@ pub enum TxEntry {
     /// An outgoing asynchronous message.
     Send {
         /// Message identifier.
-        #[serde(with = "crate::codec::hex32")]
+        #[serde(with = "crate::codec::hex")]
         message: [u8; 32],
         /// Message destination or constructor code.
         target: ActorTarget,
         /// Sending actor, if present.
         caller: Option<ActorId>,
         /// Message anchor.
-        #[serde(with = "crate::codec::hex32")]
+        #[serde(with = "crate::codec::hex")]
         anchor: [u8; 32],
         /// One portable application value.
         payload: TxValue,
@@ -539,20 +539,20 @@ pub enum TxEntry {
     /// Confidential asset issuance.
     IssuePrivate {
         /// Compressed quantity commitment.
-        #[serde(with = "crate::codec::hex32")]
-        quantity_commitment: [u8; 32],
+        #[serde(with = "crate::codec::hex")]
+        quantity_commitment: [u8; 56],
         /// Compressed flavor commitment.
-        #[serde(with = "crate::codec::hex32")]
-        flavor_commitment: [u8; 32],
+        #[serde(with = "crate::codec::hex")]
+        flavor_commitment: [u8; 56],
     },
     /// Retired assets.
     Retire {
         /// Compressed quantity commitment.
-        #[serde(with = "crate::codec::hex32")]
-        quantity_commitment: [u8; 32],
+        #[serde(with = "crate::codec::hex")]
+        quantity_commitment: [u8; 56],
         /// Compressed flavor commitment.
-        #[serde(with = "crate::codec::hex32")]
-        flavor_commitment: [u8; 32],
+        #[serde(with = "crate::codec::hex")]
+        flavor_commitment: [u8; 56],
     },
 }
 
@@ -602,8 +602,8 @@ pub enum TxValue {
     /// A compressed curve point.
     Point {
         /// Compressed point bytes.
-        #[serde(with = "crate::codec::hex32")]
-        hex: [u8; 32],
+        #[serde(with = "crate::codec::hex")]
+        hex: [u8; 56],
     },
     /// A public token.
     ClearToken {
@@ -615,11 +615,11 @@ pub enum TxValue {
     /// A confidential token.
     Token {
         /// Compressed quantity commitment.
-        #[serde(with = "crate::codec::hex32")]
-        quantity_commitment: [u8; 32],
+        #[serde(with = "crate::codec::hex")]
+        quantity_commitment: [u8; 56],
         /// Compressed flavor commitment.
-        #[serde(with = "crate::codec::hex32")]
-        flavor_commitment: [u8; 32],
+        #[serde(with = "crate::codec::hex")]
+        flavor_commitment: [u8; 56],
     },
     /// A Cell value, or a value with missing bodies that prevent full decoding.
     Cells {
@@ -716,13 +716,16 @@ pub struct PendingTransactionsResult {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StateCommitment {
     /// Specialized Utreexo accumulator commitment.
-    #[serde(with = "crate::codec::hex32")]
+    #[serde(with = "crate::codec::hex")]
     pub contracts: [u8; 32],
     /// Cell Trie commitment to actor content and persistent availability.
-    #[serde(with = "crate::codec::hex32")]
+    #[serde(with = "crate::codec::hex")]
     pub actors: [u8; 32],
     /// Available storage units committed by the block.
     pub available_storage_units: u64,
+    /// Utreexo root over the ids of every block below this one.
+    #[serde(with = "crate::codec::hex")]
+    pub blocks: [u8; 32],
 }
 
 /// The complete block header. Block headers contain no timestamp.
@@ -733,15 +736,15 @@ pub struct BlockHeader {
     /// Block height; genesis is zero.
     pub height: u64,
     /// Opaque authenticated Bitcoin/core-block identity supplied by the caller.
-    #[serde(with = "crate::codec::hex32")]
+    #[serde(with = "crate::codec::hex")]
     pub core_block_hash: [u8; 32],
     /// Previous block identifier, as committed in the header.
     pub parent: BlockId,
     /// Committed witness root, as hex.
-    #[serde(with = "crate::codec::hex32")]
+    #[serde(with = "crate::codec::hex")]
     pub witness_root: [u8; 32],
     /// Committed effects root, as hex.
-    #[serde(with = "crate::codec::hex32")]
+    #[serde(with = "crate::codec::hex")]
     pub effects_root: [u8; 32],
     /// State committed by the block.
     pub state: StateCommitment,

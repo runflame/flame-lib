@@ -217,7 +217,7 @@ fn compiler_continuations_preserve_private_assignments_and_transaction_identity(
     let tx = unsigned.without_signature().unwrap();
     assert_eq!(tx.program().unwrap().id(), root.id());
     let decoded =
-        crate::ExternalTx::from_bytes_bounded(&tx.to_bytes().unwrap(), 1, 4095, 2497).unwrap();
+        crate::ExternalTx::from_bytes_bounded(&tx.to_bytes().unwrap(), 1, 4095, 3921).unwrap();
     assert_eq!(decoded.txid, txid);
     let (_, metrics) = decoded
         .verify_with_metrics(crate::Limits { gas: 1_000_000 })
@@ -280,7 +280,7 @@ fn taproot_exec_failure_returns_the_contract_and_cell_argument() {
         .without_signature()
         .unwrap();
     let decoded =
-        crate::ExternalTx::from_bytes_bounded(&tx.to_bytes().unwrap(), 1, 4095, 2497).unwrap();
+        crate::ExternalTx::from_bytes_bounded(&tx.to_bytes().unwrap(), 1, 4095, 3921).unwrap();
     decoded.verify(crate::Limits { gas: 1_000_000 }).unwrap();
 }
 
@@ -381,7 +381,7 @@ fn program_frontier_availability_survives_transport_normalization() {
     let gas = unsigned.metrics().gas_used;
     let tx = unsigned.without_signature().unwrap();
     let decoded =
-        crate::ExternalTx::from_bytes_bounded(&tx.to_bytes().unwrap(), 1, 4095, 2497).unwrap();
+        crate::ExternalTx::from_bytes_bounded(&tx.to_bytes().unwrap(), 1, 4095, 3921).unwrap();
     assert_eq!(
         decoded
             .verify_with_metrics(crate::Limits { gas: 1_000_000 })
@@ -406,7 +406,7 @@ fn program_refs_do_not_need_an_extra_availability_pruning_level() {
         .without_signature()
         .unwrap();
     let decoded =
-        crate::ExternalTx::from_bytes_bounded(&tx.to_bytes().unwrap(), 1, 4095, 2497).unwrap();
+        crate::ExternalTx::from_bytes_bounded(&tx.to_bytes().unwrap(), 1, 4095, 3921).unwrap();
     decoded.verify(crate::Limits { gas: 1_000_000 }).unwrap();
 }
 
@@ -466,7 +466,7 @@ fn log_reads_a_full_payload_cell_but_does_not_ignore_child_refs() {
         .without_signature()
         .unwrap();
     let decoded =
-        crate::ExternalTx::from_bytes_bounded(&tx.to_bytes().unwrap(), 1, 4095, 2497).unwrap();
+        crate::ExternalTx::from_bytes_bounded(&tx.to_bytes().unwrap(), 1, 4095, 3921).unwrap();
     assert!(
         matches!(&decoded.verify(crate::Limits { gas: 1_000_000 }).unwrap().entries()[1], TxEntry::Data(actual) if *actual == bytes)
     );

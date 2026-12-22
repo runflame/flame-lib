@@ -273,10 +273,10 @@ impl ScriptBuilder {
         Ok(self)
     }
 
-    /// `pushpoint` (0x1a) from raw 32 bytes (the verifier-style
+    /// `pushpoint` (0x1a) from raw 56 bytes (the verifier-style
     /// `Point::Opaque`). For witness-bearing points use
     /// [`ScriptBuilder::push_point_typed`].
-    pub fn push_point(mut self, bytes: [u8; 32]) -> Self {
+    pub fn push_point(mut self, bytes: [u8; crate::POINT_LEN]) -> Self {
         self.instructions
             .push(Instruction::PushPoint(Point::from_bytes(bytes)));
         self
@@ -284,7 +284,7 @@ impl ScriptBuilder {
 
     /// `pushpoint` (0x1a) with a typed `Point`. Use this on the prover
     /// side to attach a `Point::Commitment` / `Point::Predicate`
-    /// witness; both encode to the canonical 32 bytes on the wire.
+    /// witness; both encode to the canonical 56 bytes on the wire.
     pub fn push_point_typed(mut self, p: Point) -> Self {
         self.instructions.push(Instruction::PushPoint(p));
         self
@@ -457,8 +457,8 @@ impl ScriptBuilder {
         self.instructions.push(Instruction::DivMod);
         self
     }
-    pub fn mod252(mut self) -> Self {
-        self.instructions.push(Instruction::Mod252);
+    pub fn mod446(mut self) -> Self {
+        self.instructions.push(Instruction::Mod446);
         self
     }
     #[allow(clippy::should_implement_trait)]

@@ -28,7 +28,7 @@ fn slice_value(cell: Cell) -> Value {
 
 #[test]
 fn writers_build_dynamic_cell_graphs_and_roundtrip_public_point_bytes() {
-    let point = [0x55; 32]; // Opaque Point bytes remain lazily validated, as before.
+    let point = [0x55; 56]; // Opaque Point bytes remain lazily validated, as before.
     let program = ScriptBuilder::new()
         .builder()
         .builder()
@@ -154,17 +154,17 @@ fn writeref_accepts_unloaded_and_pruned_refs_without_reading_and_enforces_limits
 #[test]
 fn point_reads_advance_only_bytes_and_writes_preserve_refs_and_check_capacity() {
     let reference: CellRef = bytes(&[9]).into();
-    for count in [0, 31, 32, 33] {
+    for count in [0, 55, 56, 57] {
         let cell = Cell::new(vec![0x55; count], vec![reference.clone()]).unwrap();
         let mut vm = operation(Instruction::ReadPoint, vec![slice_value(cell)]);
         run_to_end(&mut vm).unwrap();
         let Value::Slice(slice) = &vm.current_call.stack[0] else {
             panic!()
         };
-        let success = count >= 32;
+        let success = count >= 56;
         assert_eq!(
             slice.remaining_bytes(),
-            count - if success { 32 } else { 0 }
+            count - if success { 56 } else { 0 }
         );
         assert_eq!(slice.remaining_refs(), 1);
         assert_int(
@@ -177,7 +177,7 @@ fn point_reads_advance_only_bytes_and_writes_preserve_refs_and_check_capacity() 
         Instruction::WritePoint,
         vec![
             builder_value(&[9], &[reference]),
-            Value::Point(Point::from_bytes([0x55; 32])),
+            Value::Point(Point::from_bytes([0x55; 56])),
         ],
     );
     run_to_end(&mut vm).unwrap();
@@ -185,15 +185,15 @@ fn point_reads_advance_only_bytes_and_writes_preserve_refs_and_check_capacity() 
         panic!()
     };
     assert_eq!(builder.used_refs(), 1);
-    assert_eq!(builder.payload(), &[vec![9], vec![0x55; 32]].concat());
-    assert_eq!(vm.current_call.gas_used, 33);
-    let full = vec![0; cells::MAX_CELL_PAYLOAD - 31];
+    assert_eq!(builder.payload(), &[vec![9], vec![0x55; 56]].concat());
+    assert_eq!(vm.current_call.gas_used, 57);
+    let full = vec![0; cells::MAX_CELL_PAYLOAD - 55];
     assert!(matches!(
         run_to_end(&mut operation(
             Instruction::WritePoint,
             vec![
                 builder_value(&full, &[]),
-                Value::Point(Point::from_bytes([0; 32]))
+                Value::Point(Point::from_bytes([0; 56]))
             ]
         )),
         Err(VMError::Cell(CellError::PayloadCapacity))
@@ -273,7 +273,7 @@ fn remaining_plain_byte_consumers_reject_graphs_and_non_byte_values() {
     let graph = Cell::new(vec![0; 32], vec![bytes(&[9]).into()]).unwrap();
     for instruction in [
         Instruction::Transcript,
-        Instruction::Mod252,
+        Instruction::Mod446,
         Instruction::Log,
     ] {
         for source in [
@@ -338,8 +338,8 @@ fn raw_point_reading_ignores_unrelated_annotations_and_has_identical_gas() {
     let mut results = Vec::new();
     for literal in [
         CellValue::scalar(Scalar::ZERO),
-        CellValue::point(Point::from_bytes([0; 32])),
-        CellValue::predicate(Predicate::opaque(CompressedRistretto([0; 32]))),
+        CellValue::point(Point::from_bytes([0; 56])),
+        CellValue::predicate(Predicate::opaque(CompressedDecaf([0; 56]))),
     ] {
         let tx = ScriptBuilder::new()
             .push_literal(literal)
@@ -631,7 +631,7 @@ fn cellinfo_rejects_other_types_and_matches_public_verifier_stats_and_gas() {
     let gas = unsigned.metrics().gas_used;
     let tx = unsigned.without_signature().unwrap();
     let decoded =
-        crate::ExternalTx::from_bytes_bounded(&tx.to_bytes().unwrap(), 1, 4095, 2497).unwrap();
+        crate::ExternalTx::from_bytes_bounded(&tx.to_bytes().unwrap(), 1, 4095, 3921).unwrap();
     let (_, metrics) = decoded
         .verify_with_metrics(crate::Limits { gas: 1_000_000 })
         .unwrap();
@@ -881,7 +881,7 @@ fn loadref_composes_with_reads_appends_and_public_verification() {
     let gas = unsigned.metrics().gas_used;
     let tx = unsigned.without_signature().unwrap();
     let decoded =
-        crate::ExternalTx::from_bytes_bounded(&tx.to_bytes().unwrap(), 1, 4095, 2497).unwrap();
+        crate::ExternalTx::from_bytes_bounded(&tx.to_bytes().unwrap(), 1, 4095, 3921).unwrap();
     let (_, metrics) = decoded
         .verify_with_metrics(crate::Limits { gas: 1_000_000 })
         .unwrap();
@@ -889,8 +889,8 @@ fn loadref_composes_with_reads_appends_and_public_verification() {
 }
 
 #[test]
-fn unsigned_reads_and_writes_use_byte_widths_including_zero_and_32() {
-    for count in 0..=32 {
+fn unsigned_reads_and_writes_use_byte_widths_including_zero_and_56() {
+    for count in 0..=56 {
         let value = Scalar::from(0x12345678u64);
         let program = ScriptBuilder::new()
             .builder()
@@ -904,7 +904,7 @@ fn unsigned_reads_and_writes_use_byte_widths_including_zero_and_32() {
         let mut vm = vm_with_script(program);
         run_to_end(&mut vm).unwrap();
         assert_bytes(&vm.current_call.stack[0], &[]);
-        let mut expected = [0; 32];
+        let mut expected = [0; 56];
         expected[..count].copy_from_slice(&value.to_bytes()[..count]);
         assert_int(
             &vm.current_call.stack[1],
@@ -939,7 +939,7 @@ fn scalar_reads_soft_fail_without_advancing_on_short_or_noncanonical_input() {
         assert_int(&vm.current_call.stack[1], Scalar::ZERO);
     }
     for instruction in [Instruction::ReadUint, Instruction::WriteUint] {
-        for count in [Scalar::from(33u64), Scalar::from(-1i64)] {
+        for count in [Scalar::from(57u64), Scalar::from(-1i64)] {
             let mut vm = operation(instruction.clone(), vec![Value::Scalar(count)]);
             assert!(matches!(run_to_end(&mut vm), Err(VMError::IndexOutOfRange)));
         }
@@ -1147,7 +1147,7 @@ fn public_cell_operation_execution_has_identical_prover_and_verifier_gas() {
     let gas = unsigned.metrics().gas_used;
     let tx = unsigned.without_signature().unwrap();
     let decoded =
-        crate::ExternalTx::from_bytes_bounded(&tx.to_bytes().unwrap(), 1, 4095, 2497).unwrap();
+        crate::ExternalTx::from_bytes_bounded(&tx.to_bytes().unwrap(), 1, 4095, 3921).unwrap();
     let (_, metrics) = decoded
         .verify_with_metrics(crate::Limits { gas: 1_000_000 })
         .unwrap();
@@ -1216,7 +1216,7 @@ fn byte_copy_is_charged_before_mutation_and_zero_length_read_preserves_streams()
 fn equal_cell_bytes_do_not_overwrite_per_value_private_annotations() {
     let program = ScriptBuilder::new()
         .push_literal(CellValue::scalar(Scalar::ZERO))
-        .push_literal(CellValue::point(Point::from_bytes([0; 32])))
+        .push_literal(CellValue::point(Point::from_bytes([0; 56])))
         .drop_()
         .slice()
         .read_scalar()

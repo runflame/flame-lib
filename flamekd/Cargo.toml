@@ -10,7 +10,7 @@ readme = "flamekd.md"
 [dependencies]
 bech32 = "0.11"
 bip39 = { version = "2.2", features = ["all-languages", "zeroize"] }
-curve25519-dalek = "4"
+decaf448 = { workspace = true }
 merlin = "3"
 thiserror = "2"
 zeroize = { version = "1", features = ["derive"] }

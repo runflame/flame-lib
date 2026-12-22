@@ -20,7 +20,7 @@ use std::sync::OnceLock;
 
 use bulletproofs::r1cs::{ConstraintSystem, Prover, R1CSError, R1CSProof, Verifier};
 use bulletproofs::{BulletproofGens, PedersenGens};
-use curve25519_dalek::scalar::Scalar;
+use decaf448::scalar::Scalar;
 use flamechain::utreexo::{Forest, Hasher, Proof, UtreexoError};
 use flamechain::{utreexo_hasher, ContractLeaf};
 use merlin::Transcript;

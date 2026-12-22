@@ -1,0 +1,21 @@
+[package]
+name = "flame-btc"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "The Bitcoin node embedded in a Flame full node: headers, blocks and unspent outputs over Bitcoin P2P"
+publish = false
+
+[features]
+# A regtest chain that serves its blocks over P2P, for tests: its transactions carry no valid signatures, which this
+# node does not check.
+generator = []
+
+[dependencies]
+bitcoin = { version = "0.32", default-features = false, features = ["std"] }
+tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-util = "0.7"
+
+[dev-dependencies]
+flame-btc = { path = ".", features = ["generator"] }
+tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }

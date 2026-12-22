@@ -22,7 +22,7 @@ required-features = ["cli"]
 cli = ["uniffi/cli"]
 
 [dependencies]
-curve25519-dalek = { version = "4", features = ["serde", "legacy_compatibility", "rand_core"] }
+decaf448 = { workspace = true }
 flamechain = { path = "../flamechain" }
 flamekd = { path = "../flamekd" }
 flamevm = { path = "../flamevm" }

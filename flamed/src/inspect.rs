@@ -10,9 +10,9 @@ use flamed_rpc::{
 #[cfg(test)]
 use flamevm::ActorID;
 use flamevm::{
-    ActorAddress, Anchor, Cell, CellDecode, CellEncode, CellEnvelope, CellError, CellIndex,
-    CellRef, CellSlice, Contract, Instruction, Predicate, Scalar, Trie, TxEntry, Value, read_cell,
-    resolve_cell,
+    read_cell, resolve_cell, ActorAddress, Anchor, Cell, CellDecode, CellEncode, CellEnvelope,
+    CellError, CellIndex, CellRef, CellSlice, Contract, Instruction, Predicate, Scalar, Trie,
+    TxEntry, Value,
 };
 
 /// Decodes an archived contract's public payload.
@@ -501,13 +501,11 @@ mod tests {
         };
         assert_eq!(*id, CellId(root.id()));
         assert_eq!(cells.len(), 2);
-        assert!(
-            cells
-                .iter()
-                .any(|cell| cell.id == CellId(child.id()) && cell.data == [9])
-        );
+        assert!(cells
+            .iter()
+            .any(|cell| cell.id == CellId(child.id()) && cell.data == [9]));
     }
-    use curve25519_dalek::constants::RISTRETTO_BASEPOINT_COMPRESSED;
+    use decaf448::constants::DECAF_BASEPOINT_COMPRESSED;
     use flamevm::{CellBuilder, CellIndex, CellValue, ClearToken, Dict, Message, TxHeader, TxLog};
     use serde_json::json;
 
@@ -537,7 +535,7 @@ mod tests {
         let state_cell = state.to_cell().unwrap();
         let expected_cells = CellIndex::collect(state_cell.clone().into()).unwrap();
         let actor = ActorID::from([0x11; 32]);
-        let predicate = Predicate::opaque(RISTRETTO_BASEPOINT_COMPRESSED);
+        let predicate = Predicate::opaque(DECAF_BASEPOINT_COMPRESSED);
         let entries = vec![
             TxEntry::ActorSave {
                 actor: actor.clone(),
@@ -592,11 +590,9 @@ mod tests {
                         .collect::<Vec<_>>()
                 );
             }
-            assert!(
-                cells
-                    .iter()
-                    .any(|c| c.refs.iter().any(|r| !expected_cells.contains(&r.0)))
-            );
+            assert!(cells
+                .iter()
+                .any(|c| c.refs.iter().any(|r| !expected_cells.contains(&r.0))));
             let json = serde_json::to_value(&decoded).unwrap();
             assert_eq!(
                 serde_json::from_value::<Vec<RpcTxEntry>>(json).unwrap(),
@@ -770,7 +766,7 @@ mod tests {
     #[test]
     fn full_effects_include_payloads_state_and_message_fields() {
         let actor = ActorID::from([0x11; 32]);
-        let point = RISTRETTO_BASEPOINT_COMPRESSED;
+        let point = DECAF_BASEPOINT_COMPRESSED;
         let predicate = Predicate::opaque(point);
         let token = Value::ClearToken(ClearToken::new(Scalar::from(7u64), Scalar::from(8u64)));
         let dict = Value::Dict(Dict::from_values(vec![

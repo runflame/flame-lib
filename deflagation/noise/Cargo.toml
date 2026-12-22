@@ -1,0 +1,22 @@
+[package]
+name = "deflagation-noise"
+version = "0.1.0"
+edition = "2024"
+description = "The handshake and cipher of a deflagation link: Noise_IK_25519_ChaChaPoly_SHA256 (network/spec.md NW-5, NW-6)"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+[dependencies]
+deflagation = { path = ".." }
+curve25519-dalek = { version = "5.1", default-features = false }
+snow = { version = "0.10.3", default-features = false, features = ["use-chacha20poly1305", "use-sha2", "use-curve25519", "use-getrandom"] }
+
+[dev-dependencies]
+rand = { version = "0.10", default-features = false, features = ["std_rng"] }

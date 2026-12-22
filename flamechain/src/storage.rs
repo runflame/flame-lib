@@ -4,12 +4,14 @@ mod accounting;
 
 use accounting::RetainedCells;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use cells::{
     Cell, CellBuilder, CellDecode, CellEncode, CellEnvelope, CellError, CellID, CellIndex,
-    CellReader, CellRef, CellSlice, MAX_CELL_LEVEL, Trie, project_cell, read_cell,
+    CellReader, CellRef, CellResolver, CellSlice, MAX_CELL_LEVEL, Trie, project_cell, read_cell,
 };
+
+use crate::base::{ActorBase, BaseError, ExpiryBucket};
 
 use flamevm::{ActorID, ActorRegistry, Scalar, StoragePurchase, VMError, Value, empty_state};
 #[cfg(test)]
@@ -187,6 +189,69 @@ impl CellEncode for ActorSlot {
     }
 }
 
+impl ActorSlot {
+    /// The slot whose cell is the root of `envelope`, as [`ActorStore::stored_slot`] stored it. Its code and state
+    /// are left to be loaded from its retained cells, as after a restore; a frozen actor retains nothing.
+    fn from_envelope(envelope: &CellEnvelope) -> Result<Self, CellError> {
+        let mut cells = envelope.cells().clone();
+        let slot = cells
+            .get(&envelope.root())
+            .ok_or(CellError::MissingCell(envelope.root()))?;
+        let mut slice = CellSlice::new(&slot);
+        let (live, leases) = match slice.load_u8()? {
+            0 => (None, slice.load_ref()?),
+            1 => {
+                let root = read_cell(&mut cells, &slice.load_ref()?)?;
+                let protocol = read_cell(&mut cells, &slice.load_ref()?)?;
+                let mut protocol = CellSlice::new(&protocol);
+                let code_bytes = protocol.load_u64()?;
+                let state_bytes = protocol.load_u64()?;
+                let leases = protocol.load_ref()?;
+                protocol.finish()?;
+                let mut retained = RetainedCells::default();
+                if !root.is_pruned() {
+                    retained.replace_root(root.id(), envelope.cells())?;
+                }
+                let live = LiveActor {
+                    code: None,
+                    code_bytes,
+                    state: None,
+                    state_bytes,
+                    root: root.detached(),
+                    retained,
+                };
+                (Some(live), leases)
+            }
+            _ => return Err(CellError::InvalidFormat),
+        };
+        slice.finish()?;
+        let list = read_cell(&mut cells, &leases)?;
+        let mut list = CellSlice::new(&list);
+        let count = list.load_u32()? as usize;
+        let entries = if list.remaining_refs() == 0 {
+            Vec::new()
+        } else {
+            Trie::from_cell(list.load_ref()?, 8)?.entries_exact(count, &mut cells)?
+        };
+        list.finish()?;
+        if entries.len() != count {
+            return Err(CellError::InvalidFormat);
+        }
+        let mut slot = Self {
+            live,
+            leases: BTreeMap::new(),
+        };
+        for (key, units) in entries {
+            let expiry = u64::from_be_bytes(key.try_into().map_err(|_| CellError::InvalidFormat)?);
+            let units = read_cell(&mut cells, &units)?;
+            let mut units = CellSlice::new(&units);
+            slot.leases.insert(expiry, units.load_u64()?);
+            units.finish()?;
+        }
+        Ok(slot)
+    }
+}
+
 /// Retain reachable resident bodies and bodies already owned by this actor.
 /// External witnesses are deliberately not a source for persistent collection.
 fn collect_owned(
@@ -240,25 +305,185 @@ impl LiveActor {
     }
 }
 
+/// The leases ending at one height: each actor's units.
+type Bucket = BTreeMap<[u8; 32], u64>;
+
 #[derive(Clone, Default)]
 pub(crate) struct RegistryUndo {
     pool: Option<u64>,
+    count: Option<u64>,
     actors: BTreeMap<[u8; 32], Option<ActorSlot>>,
-    expiries: BTreeMap<u64, Option<BTreeSet<[u8; 32]>>>,
+    expiries: BTreeMap<u64, Option<Bucket>>,
     pending: Option<BTreeSet<[u8; 32]>>,
     checked_out: Option<BTreeSet<[u8; 32]>>,
 }
 
+/// An actor touched since the last checkpoint: its id, and its cells or none if gone.
+pub(crate) type Changed = ([u8; 32], Option<CellEnvelope>);
+
+/// What [`ActorStore::changes`] gives.
+pub(crate) struct Changes {
+    pub(crate) actors: Vec<Changed>,
+    /// Each cell of the actor trie not yet written, by id: its record.
+    pub(crate) cells: Vec<(CellID, Vec<u8>)>,
+    pub(crate) expiries: Vec<(u64, ExpiryBucket)>,
+}
+
+/// The trie [`ActorStore::actor_root`] commits to, kept from one call to the next: only the actors touched since are
+/// built into it again.
+#[derive(Clone, Default)]
+struct RootTrie {
+    /// Its root, none while there is no actor.
+    root: Option<CellRef>,
+    /// The actors touched since it was last brought up to date: each one changed, gone, or left as it was.
+    stale: BTreeSet<[u8; 32]>,
+    /// How many actors the last update built again.
+    #[cfg(test)]
+    updated: usize,
+}
+
+/// What a store's actors read from its base hold: each one's slot, none for one the base does not have. Kept until
+/// the next block or the base moves.
+#[derive(Default)]
+struct Cache(Mutex<BTreeMap<[u8; 32], Option<Arc<ActorSlot>>>>);
+
+impl Clone for Cache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl Cache {
+    fn get(&self, id: &[u8; 32]) -> Option<Option<Arc<ActorSlot>>> {
+        self.0.lock().ok()?.get(id).cloned()
+    }
+
+    fn put(&self, id: [u8; 32], slot: Option<Arc<ActorSlot>>) {
+        if let Ok(mut cache) = self.0.lock() {
+            cache.insert(id, slot);
+        }
+    }
+
+    fn clear(&self) {
+        if let Ok(mut cache) = self.0.lock() {
+            cache.clear();
+        }
+    }
+}
+
+/// The first failure to read the base, or of what it held to match the actor trie, since it was last taken.
+#[derive(Default)]
+struct Fault(Mutex<Option<BaseError>>);
+
+impl Clone for Fault {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl Fault {
+    fn set(&self, error: &BaseError) {
+        if let Ok(mut fault) = self.0.lock() {
+            fault.get_or_insert_with(|| error.clone());
+        }
+    }
+
+    fn take(&self) -> Option<BaseError> {
+        self.0.lock().ok()?.take()
+    }
+}
+
+/// The cells of the actor trie a base holds, failures recorded as the store's fault.
+struct BaseCells<'a> {
+    base: &'a dyn ActorBase,
+    fault: &'a Fault,
+}
+
+impl BaseCells<'_> {
+    fn cell(&self, id: CellID) -> Result<Arc<Cell>, BaseError> {
+        let record = self
+            .base
+            .cell(&id)?
+            .ok_or_else(|| BaseError(format!("no cell {} of the actor trie", hex(&id))))?;
+        let cell = Cell::decode_record_exact(&record)
+            .ok()
+            .filter(|cell| cell.id() == id)
+            .ok_or_else(|| BaseError(format!("cell {} of the actor trie is not it", hex(&id))))?;
+        Ok(Arc::new(cell))
+    }
+}
+
+impl CellResolver for BaseCells<'_> {
+    fn resolve(&mut self, id: CellID) -> Result<Arc<Cell>, CellError> {
+        self.cell(id).map_err(|error| {
+            self.fault.set(&error);
+            CellError::MissingCell(id)
+        })
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// A slot held in memory, or read from the base.
+enum SlotRef<'a> {
+    Held(&'a ActorSlot),
+    Read(Arc<ActorSlot>),
+}
+
+impl std::ops::Deref for SlotRef<'_> {
+    type Target = ActorSlot;
+
+    fn deref(&self) -> &ActorSlot {
+        match self {
+            Self::Held(slot) => slot,
+            Self::Read(slot) => slot,
+        }
+    }
+}
+
+impl From<BaseError> for VMError {
+    fn from(_: BaseError) -> Self {
+        Self::RegistryUnavailable
+    }
+}
+
+impl From<BaseError> for CellError {
+    fn from(_: BaseError) -> Self {
+        Self::InvalidFormat
+    }
+}
+
 /// Concrete actor registry with Cell commitments and explicit body availability.
+///
+/// With no base, every actor is held in memory. On a base, only those touched since it was written are: each other
+/// one is read from it when needed, checked against its entry in the trie.
 #[derive(Clone)]
 pub(crate) struct ActorStore {
     params: StorageParams,
+    /// The actors held in memory: every one with no base, else those touched since the base was written.
     actors: BTreeMap<[u8; 32], ActorSlot>,
-    expiries: BTreeMap<u64, BTreeSet<[u8; 32]>>,
+    /// Where the other actors are, as of the last checkpoint written; none if none was.
+    base: Option<Arc<dyn ActorBase>>,
+    /// The actors of the base gone since.
+    gone: BTreeSet<[u8; 32]>,
+    /// How many actors there are, held or not.
+    count: u64,
+    cache: Cache,
+    fault: Fault,
+    expiries: BTreeMap<u64, Bucket>,
     available_units: u64,
     pending_destruction: BTreeSet<[u8; 32]>,
     checked_out: BTreeSet<[u8; 32]>,
     checkpoints: Vec<RegistryUndo>,
+    /// The actors touched since the state was last checkpointed: each one changed, gone, or left as it was.
+    changed: BTreeSet<[u8; 32]>,
+    /// The heights whose leases changed since the state was last checkpointed.
+    changed_expiries: BTreeSet<u64>,
+    /// Whether nothing changed since the last checkpoint was taken.
+    taken: bool,
+    root: RootTrie,
 }
 
 impl ActorStore {
@@ -268,11 +493,130 @@ impl ActorStore {
             available_units: params.initial_pool_units,
             params,
             actors: BTreeMap::new(),
+            base: None,
+            gone: BTreeSet::new(),
+            count: 0,
+            cache: Cache::default(),
+            fault: Fault::default(),
             expiries: BTreeMap::new(),
             pending_destruction: BTreeSet::new(),
             checked_out: BTreeSet::new(),
             checkpoints: Vec::new(),
+            changed: BTreeSet::new(),
+            changed_expiries: BTreeSet::new(),
+            taken: false,
+            root: RootTrie::default(),
         })
+    }
+
+    /// The first failure of the base since the last call, if any.
+    pub(crate) fn take_fault(&self) -> Option<BaseError> {
+        self.fault.take()
+    }
+
+    /// The slot of actor `id`, held or read from the base.
+    fn slot(&self, id: &[u8; 32]) -> Result<Option<SlotRef<'_>>, BaseError> {
+        if let Some(slot) = self.actors.get(id) {
+            return Ok(Some(SlotRef::Held(slot)));
+        }
+        if self.gone.contains(id) {
+            return Ok(None);
+        }
+        Ok(self.read_base(id)?.map(SlotRef::Read))
+    }
+
+    /// The slot of actor `id`, held from now on to be changed.
+    fn slot_mut(&mut self, id: &[u8; 32]) -> Result<Option<&mut ActorSlot>, BaseError> {
+        if !self.actors.contains_key(id) {
+            if self.gone.contains(id) {
+                return Ok(None);
+            }
+            match self.read_base(id)? {
+                Some(slot) => {
+                    self.actors.insert(*id, slot.as_ref().clone());
+                }
+                None => return Ok(None),
+            }
+        }
+        Ok(self.actors.get_mut(id))
+    }
+
+    /// The live part of actor `id`, held from now on to be changed.
+    fn live_mut(&mut self, id: &[u8; 32]) -> Result<&mut LiveActor, VMError> {
+        self.slot_mut(id)?
+            .and_then(|slot| slot.live.as_mut())
+            .ok_or(VMError::ActorNotFound)
+    }
+
+    /// Holds `slot` as actor `id`'s.
+    fn hold(&mut self, id: [u8; 32], slot: ActorSlot) {
+        self.gone.remove(&id);
+        self.actors.insert(id, slot);
+    }
+
+    /// Takes actor `id`, held, away.
+    fn drop_actor(&mut self, id: &[u8; 32]) {
+        self.actors.remove(id);
+        if self.base.is_some() {
+            self.gone.insert(*id);
+        }
+    }
+
+    /// Actor `id` as the base holds it, checked against its entry in the trie; none if neither has it.
+    fn read_base(&self, id: &[u8; 32]) -> Result<Option<Arc<ActorSlot>>, BaseError> {
+        let Some(base) = &self.base else {
+            return Ok(None);
+        };
+        if let Some(slot) = self.cache.get(id) {
+            return Ok(slot);
+        }
+        let read = self.load_base(base.as_ref(), id, None);
+        match &read {
+            Ok(slot) => self.cache.put(*id, slot.clone()),
+            Err(error) => self.fault.set(error),
+        }
+        read
+    }
+
+    /// Actor `id` from `base`, or from `bytes` if given, checked against its entry in the kept trie: untouched since
+    /// the base was written, its entry there is the one the base's trie holds.
+    fn load_base(
+        &self,
+        base: &dyn ActorBase,
+        id: &[u8; 32],
+        bytes: Option<&[u8]>,
+    ) -> Result<Option<Arc<ActorSlot>>, BaseError> {
+        let bytes = match bytes {
+            Some(bytes) => Some(bytes.to_vec()),
+            None => base.actor(id)?,
+        };
+        let mismatch = || BaseError(format!("actor {} is not as the actor trie has it", hex(id)));
+        let entry = match &self.root.root {
+            Some(root) => {
+                let mut cells = BaseCells {
+                    base,
+                    fault: &self.fault,
+                };
+                Trie::from_cell(root.clone(), 32)
+                    .and_then(|trie| trie.get(id, &mut cells))
+                    .map_err(|_| self.fault.take().unwrap_or_else(mismatch))?
+            }
+            None => None,
+        };
+        match (bytes, entry) {
+            (None, None) => Ok(None),
+            (Some(bytes), Some(entry)) => {
+                let mut gas = (bytes.len() as u64).saturating_mul(1024);
+                let slot = CellEnvelope::decode(&bytes, bytes.len(), &mut gas)
+                    .and_then(|envelope| ActorSlot::from_envelope(&envelope))
+                    .map_err(|_| mismatch())?;
+                if Self::entry(&slot).map_err(|_| mismatch())?.id() != entry.id() {
+                    return Err(mismatch());
+                }
+                Ok(Some(Arc::new(slot)))
+            }
+            _ => Err(mismatch()),
+        }
     }
 
     pub(crate) fn available_units(&self) -> u64 {
@@ -296,6 +640,9 @@ impl ActorStore {
         if let Some(pool) = undo.pool {
             self.available_units = pool;
         }
+        if let Some(count) = undo.count {
+            self.count = count;
+        }
         if let Some(pending) = undo.pending {
             self.pending_destruction = pending;
         }
@@ -303,6 +650,8 @@ impl ActorStore {
             self.checked_out = checked_out;
         }
         for (height, prior) in undo.expiries {
+            self.changed_expiries.insert(height);
+            self.taken = false;
             match prior {
                 Some(bucket) => {
                     self.expiries.insert(height, bucket);
@@ -313,20 +662,30 @@ impl ActorStore {
             }
         }
         for (id, prior) in undo.actors {
+            self.touch(id);
             match prior {
-                Some(actor) => {
-                    self.actors.insert(id, actor);
-                }
-                None => {
-                    self.actors.remove(&id);
-                }
+                Some(actor) => self.hold(id, actor),
+                None => self.drop_actor(&id),
             }
         }
+    }
+
+    /// Counts an actor as touched, for the next checkpoint and the next root.
+    fn touch(&mut self, id: [u8; 32]) {
+        self.changed.insert(id);
+        self.root.stale.insert(id);
+        self.taken = false;
     }
 
     fn record_pool(&mut self) {
         if let Some(undo) = self.checkpoints.last_mut() {
             undo.pool.get_or_insert(self.available_units);
+        }
+    }
+
+    fn record_count(&mut self) {
+        if let Some(undo) = self.checkpoints.last_mut() {
+            undo.count.get_or_insert(self.count);
         }
     }
 
@@ -344,20 +703,24 @@ impl ActorStore {
         }
     }
 
-    fn record_actor(&mut self, id: [u8; 32]) {
-        let Self {
-            actors,
-            checkpoints,
-            ..
-        } = self;
-        if let Some(undo) = checkpoints.last_mut() {
-            undo.actors
-                .entry(id)
-                .or_insert_with(|| actors.get(&id).cloned());
+    fn record_actor(&mut self, id: [u8; 32]) -> Result<(), BaseError> {
+        self.touch(id);
+        if self
+            .checkpoints
+            .last()
+            .is_some_and(|undo| !undo.actors.contains_key(&id))
+        {
+            let prior = self.slot(&id)?.map(|slot| slot.clone());
+            if let Some(undo) = self.checkpoints.last_mut() {
+                undo.actors.insert(id, prior);
+            }
         }
+        Ok(())
     }
 
     fn record_expiry(&mut self, height: u64) {
+        self.changed_expiries.insert(height);
+        self.taken = false;
         let Self {
             expiries,
             checkpoints,
@@ -375,17 +738,17 @@ impl ActorStore {
             return Err(VMError::ActorPendingDestruction);
         }
 
+        self.cache.clear();
         self.record_expiry(height);
         let expired = self.expiries.remove(&height).unwrap_or_default();
         let mut recycled = 0u64;
         let mut empty_tombstones = Vec::new();
         let mut newly_pending = BTreeSet::new();
-        for id in expired {
-            self.record_actor(id);
+        for id in expired.into_keys() {
+            self.record_actor(id)?;
             let remove_tombstone = {
                 let slot = self
-                    .actors
-                    .get_mut(&id)
+                    .slot_mut(&id)?
                     .ok_or(VMError::StorageArithmeticOverflow)?;
                 recycled = recycled
                     .checked_add(
@@ -405,8 +768,12 @@ impl ActorStore {
                 newly_pending.insert(id);
             }
         }
+        if !empty_tombstones.is_empty() {
+            self.record_count();
+        }
         for id in empty_tombstones {
-            self.actors.remove(&id);
+            self.drop_actor(&id);
+            self.count -= 1;
         }
 
         self.record_pool();
@@ -430,8 +797,8 @@ impl ActorStore {
         self.record_pending();
         let ids = std::mem::take(&mut self.pending_destruction);
         for id in ids {
-            self.record_actor(id);
-            if let Some(slot) = self.actors.get_mut(&id) {
+            self.record_actor(id)?;
+            if let Some(slot) = self.slot_mut(&id)? {
                 let live = slot.live.as_mut().ok_or(VMError::ActorNotFound)?;
                 if !live.root.is_pruned() {
                     live.root = live.root.prune(live.root.level() + 1)?;
@@ -450,24 +817,42 @@ impl ActorStore {
             .checked_mul(self.params.issued_units_per_block)
             .and_then(|v| v.checked_add(self.params.initial_pool_units))
             .ok_or(StorageError::ArithmeticOverflow)?;
+        // The index against the leases of the actors held: every one with no base.
+        let mut expected = BTreeMap::<u64, Bucket>::new();
+        for (&id, slot) in &self.actors {
+            for (&expiry, &units) in &slot.leases {
+                expected.entry(expiry).or_default().insert(id, units);
+            }
+        }
+        let held: BTreeMap<u64, Bucket> = self
+            .expiries
+            .iter()
+            .map(|(&expiry, bucket)| {
+                let bucket: Bucket = bucket
+                    .iter()
+                    .filter(|(id, _)| {
+                        self.base.is_none()
+                            || self.actors.contains_key(*id)
+                            || self.gone.contains(*id)
+                    })
+                    .map(|(id, units)| (*id, *units))
+                    .collect();
+                (expiry, bucket)
+            })
+            .filter(|(_, bucket)| !bucket.is_empty())
+            .collect();
+        if expected != held || self.expiries.values().any(BTreeMap::is_empty) {
+            return Err(StorageError::ExpiryIndexInvariant);
+        }
+
         let leased = self
-            .actors
+            .expiries
             .values()
-            .flat_map(|slot| slot.leases.values())
+            .flat_map(BTreeMap::values)
             .try_fold(0u64, |sum, units| sum.checked_add(*units))
             .ok_or(StorageError::ArithmeticOverflow)?;
         if self.available_units.checked_add(leased) != Some(issued) {
             return Err(StorageError::SupplyInvariant);
-        }
-
-        let mut expected = BTreeMap::<u64, BTreeSet<[u8; 32]>>::new();
-        for (&id, slot) in &self.actors {
-            for &expiry in slot.leases.keys() {
-                expected.entry(expiry).or_default().insert(id);
-            }
-        }
-        if expected != self.expiries {
-            return Err(StorageError::ExpiryIndexInvariant);
         }
         if !self.checked_out.is_empty() || !self.pending_destruction.is_empty() {
             return Err(StorageError::SupplyInvariant);
@@ -475,11 +860,11 @@ impl ActorStore {
         Ok(())
     }
 
-    fn require_live(&self, id: [u8; 32]) -> Result<&ActorSlot, VMError> {
+    fn require_live(&self, id: [u8; 32]) -> Result<SlotRef<'_>, VMError> {
         if self.pending_destruction.contains(&id) {
             return Err(VMError::ActorPendingDestruction);
         }
-        let slot = self.actors.get(&id).ok_or(VMError::ActorNotFound)?;
+        let slot = self.slot(&id)?.ok_or(VMError::ActorNotFound)?;
         if slot.live.is_none() {
             return Err(VMError::ActorNotFound);
         }
@@ -574,7 +959,7 @@ impl ActorStore {
 
     pub(crate) fn stored_actor(&self, actor: &ActorID) -> Result<StoredActor, VMError> {
         let slot = self.require_live(actor.to_hash())?;
-        Self::stored_slot(slot).map_err(Into::into)
+        Self::stored_slot(&slot).map_err(Into::into)
     }
 
     pub(crate) fn actor_info(&self, actor: &ActorID, height: u64) -> Result<ActorInfo, VMError> {
@@ -607,8 +992,8 @@ impl ActorStore {
             state_root,
             code_size: live.code_bytes,
             state_size: live.state_bytes,
-            storage_used: self.usage_slot(slot)?,
-            storage_capacity: self.capacity_slot(slot, height)?,
+            storage_used: self.usage_slot(&slot)?,
+            storage_capacity: self.capacity_slot(&slot, height)?,
             code,
             state,
         })
@@ -628,28 +1013,269 @@ impl ActorStore {
         })
     }
 
-    pub(crate) fn actor_root(&self) -> Result<CellID, CellError> {
-        let mut trie = Trie::new(32)?;
-        for (id, slot) in &self.actors {
-            let graph = Self::stored_slot(slot)?;
-            let mut entry = CellBuilder::new();
-            entry.store_bytes(&graph.cells.id()?)?.store_ref(
-                CellRef::resident(
-                    graph
-                        .cells
-                        .get(&graph.root)
-                        .ok_or(CellError::MissingCell(graph.root))?,
-                )
-                .to_unloaded(),
-            )?;
-            trie.insert(id, entry.build(), &mut ())?;
+    /// The actor root, keeping the trie it is built from for the next call.
+    pub(crate) fn actor_root(&mut self) -> Result<CellID, CellError> {
+        let trie = self.updated_trie()?;
+        #[cfg(test)]
+        {
+            self.root.updated = self.root.stale.len();
         }
+        self.root.stale.clear();
+        self.root.root = trie;
+        Ok(self.root_cell(self.root.root.clone())?.id())
+    }
+
+    /// An actor's entry in the trie: the id of its cell index and an unloaded reference to its root.
+    fn entry(slot: &ActorSlot) -> Result<Cell, CellError> {
+        let graph = Self::stored_slot(slot)?;
+        let mut entry = CellBuilder::new();
+        entry.store_bytes(&graph.cells.id()?)?.store_ref(
+            CellRef::resident(
+                graph
+                    .cells
+                    .get(&graph.root)
+                    .ok_or(CellError::MissingCell(graph.root))?,
+            )
+            .to_unloaded(),
+        )?;
+        Ok(entry.build())
+    }
+
+    /// The root cell: the count of actors and the trie's root.
+    fn root_cell(&self, trie: Option<CellRef>) -> Result<Cell, CellError> {
         let mut root = CellBuilder::new();
-        root.store_u64(self.actors.len() as u64)?;
-        if let Some(reference) = trie.into_root() {
+        root.store_u64(self.count)?;
+        if let Some(reference) = trie {
             root.store_ref(reference)?;
         }
-        Ok(root.build().id())
+        Ok(root.build())
+    }
+
+    /// What resolves the cells of the kept trie the base holds.
+    fn base_cells(&self) -> BaseCells<'_> {
+        BaseCells {
+            base: self.base.as_deref().unwrap_or(&crate::base::Empty),
+            fault: &self.fault,
+        }
+    }
+
+    /// The kept trie with the actors touched since built into it again: its root, none while there is no actor.
+    fn updated_trie(&self) -> Result<Option<CellRef>, CellError> {
+        let mut trie = match &self.root.root {
+            Some(root) => Trie::from_cell(root.clone(), 32)?,
+            None => Trie::new(32)?,
+        };
+        let mut cells = self.base_cells();
+        for id in &self.root.stale {
+            match self.slot(id)? {
+                Some(slot) => {
+                    trie.insert(id, Self::entry(&slot)?, &mut cells)?;
+                }
+                None => {
+                    trie.remove(id, &mut cells)?;
+                }
+            }
+        }
+        Ok(trie.into_root())
+    }
+
+    /// The cell [`Self::actor_root`] names: the count of actors and the trie of their entries (see [`Self::entry`]).
+    /// Built from the kept trie, which it leaves as it is.
+    pub(crate) fn actor_root_cell(&self) -> Result<Cell, CellError> {
+        self.root_cell(self.updated_trie()?)
+    }
+
+    /// The actor root built from every actor, as [`Self::actor_root`] was before it kept its trie. Of a store with
+    /// no base.
+    #[cfg(test)]
+    pub(crate) fn rebuilt_actor_root(&self) -> Result<CellID, CellError> {
+        let mut trie = Trie::new(32)?;
+        for (id, slot) in &self.actors {
+            trie.insert(id, Self::entry(slot)?, &mut ())?;
+        }
+        Ok(self.root_cell(trie.into_root())?.id())
+    }
+
+    /// The envelope of the cells `slot`'s entry in [`Self::actor_root`] commits to.
+    fn envelope(slot: &ActorSlot) -> Result<CellEnvelope, CellError> {
+        let stored = Self::stored_slot(slot)?;
+        CellEnvelope::new(stored.root, stored.cells.as_ref().clone())
+    }
+
+    /// Each actor, in order, with the cells its entry in [`Self::actor_root`] commits to: what a snapshot carries.
+    /// Those of the base are read whole, each checked against the trie.
+    pub(crate) fn snapshot(&self) -> Result<Vec<([u8; 32], CellEnvelope)>, CellError> {
+        let mut actors = BTreeMap::new();
+        for (id, slot) in &self.actors {
+            actors.insert(*id, Self::envelope(slot)?);
+        }
+        if let Some(base) = &self.base {
+            let mut failed = None;
+            let scanned = base.actors(&mut |id, bytes| {
+                if self.actors.contains_key(&id) || self.gone.contains(&id) {
+                    return true;
+                }
+                let read = self
+                    .load_base(base.as_ref(), &id, Some(bytes))
+                    .and_then(|slot| {
+                        let slot = slot.ok_or_else(|| BaseError("an actor not read".into()))?;
+                        Self::envelope(&slot).map_err(|_| BaseError("an actor's cells".into()))
+                    });
+                match read {
+                    Ok(envelope) => {
+                        actors.insert(id, envelope);
+                        true
+                    }
+                    Err(error) => {
+                        failed = Some(error);
+                        false
+                    }
+                }
+            });
+            if let Some(error) = scanned.err().or(failed) {
+                self.fault.set(&error);
+                return Err(error.into());
+            }
+        }
+        if actors.len() as u64 != self.count {
+            let error = BaseError(format!(
+                "{} actors where the actor trie has {}",
+                actors.len(),
+                self.count
+            ));
+            self.fault.set(&error);
+            return Err(error.into());
+        }
+        Ok(actors.into_iter().collect())
+    }
+
+    /// This empty store, filled with `actors` as [`Self::snapshot`] gave them in order, at a block boundary with
+    /// `available_units` in the pool. Only the shape is checked here: the caller checks [`Self::actor_root`] and the
+    /// supply against the block's header.
+    pub(crate) fn restored(
+        mut self,
+        available_units: u64,
+        actors: Vec<([u8; 32], CellEnvelope)>,
+    ) -> Result<Self, CellError> {
+        self.available_units = available_units;
+        for (id, envelope) in actors {
+            if self
+                .actors
+                .last_key_value()
+                .is_some_and(|(last, _)| *last >= id)
+            {
+                return Err(CellError::InvalidFormat);
+            }
+            let slot = ActorSlot::from_envelope(&envelope)?;
+            for (&expiry, &units) in &slot.leases {
+                self.expiries.entry(expiry).or_default().insert(id, units);
+                self.changed_expiries.insert(expiry);
+            }
+            self.hold(id, slot);
+            self.count += 1;
+            self.touch(id);
+        }
+        Ok(self)
+    }
+
+    /// This empty store on `base`, at a block boundary with `available_units` in the pool and the actor root `root`:
+    /// the root's cell, and the index of the leases, are read from the base; no actor is.
+    pub(crate) fn on_base(
+        mut self,
+        available_units: u64,
+        root: CellID,
+        base: Arc<dyn ActorBase>,
+    ) -> Result<Self, BaseError> {
+        self.available_units = available_units;
+        let cell = BaseCells {
+            base: base.as_ref(),
+            fault: &self.fault,
+        }
+        .cell(root)?;
+        let malformed = || BaseError("the actor root is malformed".into());
+        let mut slice = CellSlice::new(&cell);
+        let count = slice.load_u64().map_err(|_| malformed())?;
+        let trie = if slice.remaining_refs() == 0 {
+            None
+        } else {
+            Some(slice.load_ref().map_err(|_| malformed())?)
+        };
+        slice.finish().map_err(|_| malformed())?;
+        if (count == 0) != trie.is_none() {
+            return Err(malformed());
+        }
+        for (expiry, bucket) in base.expiries()? {
+            let held = bucket.len();
+            let bucket: Bucket = bucket.into_iter().collect();
+            if bucket.len() != held || held == 0 || self.expiries.insert(expiry, bucket).is_some() {
+                return Err(BaseError(format!("the leases ending at {expiry}")));
+            }
+        }
+        self.count = count;
+        self.root.root = trie;
+        self.base = Some(base);
+        Ok(self)
+    }
+
+    /// What a checkpoint writes over the last to bring a base up to this store: each actor touched since, in order,
+    /// with the cells its entry in [`Self::actor_root`] commits to, none for one gone; the cells of the trie and its
+    /// root not yet written; and each height whose leases changed, with them, none left for one with none. An actor
+    /// [`Self::restored`] counts as touched. Until [`Self::checkpointed`], the next call gives it all again.
+    pub(crate) fn changes(&mut self) -> Result<Changes, CellError> {
+        self.actor_root()?;
+        let root = Arc::new(self.root_cell(self.root.root.clone())?);
+        let actors = self
+            .changed
+            .iter()
+            .map(|id| {
+                let envelope = self
+                    .slot(id)?
+                    .map(|slot| Self::envelope(&slot))
+                    .transpose()?;
+                Ok((*id, envelope))
+            })
+            .collect::<Result<_, CellError>>()?;
+        let mut cells = BTreeMap::new();
+        let mut pending = vec![root];
+        while let Some(cell) = pending.pop() {
+            if cells.insert(cell.id(), cell.encode_record()).is_some() {
+                continue;
+            }
+            pending.extend(
+                cell.refs()
+                    .iter()
+                    .filter_map(CellRef::as_resident_arc)
+                    .cloned(),
+            );
+        }
+        let expiries = self
+            .changed_expiries
+            .iter()
+            .map(|expiry| {
+                let bucket = self.expiries.get(expiry).into_iter().flatten();
+                (*expiry, bucket.map(|(id, units)| (*id, *units)).collect())
+            })
+            .collect();
+        self.taken = true;
+        Ok(Changes {
+            actors,
+            cells: cells.into_iter().collect(),
+            expiries,
+        })
+    }
+
+    /// The store on `base`, which holds what the last [`Self::changes`] gave: those it held for it are let go,
+    /// unless they changed since.
+    pub(crate) fn checkpointed(&mut self, base: Arc<dyn ActorBase>) {
+        self.base = Some(base);
+        self.cache.clear();
+        if self.taken && self.checkpoints.is_empty() {
+            self.actors.clear();
+            self.gone.clear();
+            self.changed.clear();
+            self.changed_expiries.clear();
+            self.root.root = self.root.root.as_ref().map(CellRef::to_unloaded);
+        }
     }
 
     pub(crate) fn replay_deploy(&mut self, actor: ActorID, code: Cell) -> Result<(), VMError> {
@@ -666,17 +1292,21 @@ impl ActorStore {
             return Err(VMError::NonPortableInState);
         }
         let key = actor.to_hash();
-        let live = self.require_live(key)?.live.as_ref().unwrap();
+        let slot = self.require_live(key)?;
         let image = Cell::new(
             Vec::new(),
-            vec![live.child(0)?.clone(), CellRef::resident(state.to_cell()?)],
+            vec![
+                slot.live.as_ref().unwrap().child(0)?.clone(),
+                CellRef::resident(state.to_cell()?),
+            ],
         )?;
+        drop(slot);
         if image.level() >= MAX_CELL_LEVEL {
             return Err(CellError::InvalidLevel.into());
         }
         let state_bytes = Self::state_bytes(&state)?;
-        self.record_actor(key);
-        let live = self.actors.get_mut(&key).unwrap().live.as_mut().unwrap();
+        self.record_actor(key)?;
+        let live = self.live_mut(&key)?;
         live.state = Some(state);
         live.state_bytes = state_bytes;
         live.retain_changes(image)?;
@@ -695,12 +1325,14 @@ impl ActorStore {
 
     pub(crate) fn replay_destroy(&mut self, actor: &ActorID) -> Result<(), VMError> {
         let key = actor.to_hash();
-        self.record_actor(key);
-        let slot = self.actors.get_mut(&key).ok_or(VMError::ActorNotFound)?;
+        self.record_actor(key)?;
+        let slot = self.slot_mut(&key)?.ok_or(VMError::ActorNotFound)?;
         slot.live.take().ok_or(VMError::ActorNotFound)?;
         let remove_slot = slot.leases.is_empty();
         if remove_slot {
-            self.actors.remove(&key);
+            self.record_count();
+            self.drop_actor(&key);
+            self.count -= 1;
         }
         if self.pending_destruction.contains(&key) {
             self.record_pending();
@@ -728,7 +1360,8 @@ impl ActorRegistry for ActorStore {
         reader: &mut dyn CellReader,
     ) -> Result<(), VMError> {
         let key = actor.to_hash();
-        let live = self.require_live(key)?.live.as_ref().unwrap();
+        let slot = self.require_live(key)?;
+        let live = slot.live.as_ref().unwrap();
         if self.checked_out.contains(&key) {
             return Err(VMError::ActorEmpty);
         }
@@ -781,8 +1414,9 @@ impl ActorRegistry for ActorStore {
         }
         let mut retained = live.retained.clone();
         retained.replace_root(root.id(), &restored)?;
-        self.record_actor(key);
-        let live = self.actors.get_mut(&key).unwrap().live.as_mut().unwrap();
+        drop(slot);
+        self.record_actor(key)?;
+        let live = self.live_mut(&key)?;
         live.root = root;
         live.code = None;
         live.state = None;
@@ -801,22 +1435,17 @@ impl ActorRegistry for ActorStore {
         cells: &mut dyn CellReader,
     ) -> Result<Value, VMError> {
         let key = id.to_hash();
-        let live = self.require_live(key)?.live.as_ref().unwrap();
+        let slot = self.require_live(key)?;
         if self.checked_out.contains(&key) {
             return Err(VMError::ActorEmpty);
         }
-        let cell = read_cell(cells, live.child(1)?)?;
+        let cell = read_cell(cells, slot.live.as_ref().unwrap().child(1)?)?;
+        drop(slot);
         // Canonical storage reads never inherit private witnesses or loaded
         // Dict branches from an in-memory cache left by an earlier transaction.
         let state = Value::from_trusted_cell(&cell, cells)?;
-        self.record_actor(key);
-        self.actors
-            .get_mut(&key)
-            .unwrap()
-            .live
-            .as_mut()
-            .unwrap()
-            .state = None;
+        self.record_actor(key)?;
+        self.live_mut(&key)?.state = None;
         self.record_checked_out();
         self.checked_out.insert(key);
         Ok(state)
@@ -831,17 +1460,21 @@ impl ActorRegistry for ActorStore {
         if !self.checked_out.contains(&key) {
             return Err(VMError::SaveWithoutLoad);
         }
-        let live = self.require_live(key)?.live.as_ref().unwrap();
+        let slot = self.require_live(key)?;
         let image = Cell::new(
             Vec::new(),
-            vec![live.child(0)?.clone(), CellRef::resident(state.to_cell()?)],
+            vec![
+                slot.live.as_ref().unwrap().child(0)?.clone(),
+                CellRef::resident(state.to_cell()?),
+            ],
         )?;
+        drop(slot);
         if image.level() >= MAX_CELL_LEVEL {
             return Err(CellError::InvalidLevel.into());
         }
         let state_bytes = Self::state_bytes(&state)?;
-        self.record_actor(key);
-        let live = self.actors.get_mut(&key).unwrap().live.as_mut().unwrap();
+        self.record_actor(key)?;
+        let live = self.live_mut(&key)?;
         live.state = Some(state);
         live.state_bytes = state_bytes;
         live.retain_changes(image)?;
@@ -860,7 +1493,8 @@ impl ActorRegistry for ActorStore {
         actor: &ActorID,
         cells: &mut dyn CellReader,
     ) -> Result<Cell, VMError> {
-        let live = self.require_live(actor.to_hash())?.live.as_ref().unwrap();
+        let slot = self.require_live(actor.to_hash())?;
+        let live = slot.live.as_ref().unwrap();
         if self.checked_out.contains(&actor.to_hash()) {
             return Err(VMError::ActorEmpty);
         }
@@ -886,12 +1520,13 @@ impl ActorRegistry for ActorStore {
         // Refreshed by the VM at instruction boundaries, including after a
         // nested call returns. Reuse the committed code/state body set: the
         // registry's actor/lease metadata is not an execution witness source.
-        let live = self.require_live(actor.to_hash())?.live.as_ref().unwrap();
-        Ok(Arc::clone(&live.retained.cells))
+        let slot = self.require_live(actor.to_hash())?;
+        Ok(Arc::clone(&slot.live.as_ref().unwrap().retained.cells))
     }
 
     fn actor_code_bytes(&self, actor: &ActorID) -> Result<u64, VMError> {
-        let live = self.require_live(actor.to_hash())?.live.as_ref().unwrap();
+        let slot = self.require_live(actor.to_hash())?;
+        let live = slot.live.as_ref().unwrap();
         live.child(0)?;
         if self.checked_out.contains(&actor.to_hash()) {
             return Err(VMError::ActorEmpty);
@@ -900,7 +1535,8 @@ impl ActorRegistry for ActorStore {
     }
 
     fn actor_state_bytes(&self, actor: &ActorID) -> Result<u64, VMError> {
-        let live = self.require_live(actor.to_hash())?.live.as_ref().unwrap();
+        let slot = self.require_live(actor.to_hash())?;
+        let live = slot.live.as_ref().unwrap();
         live.child(1)?;
         if self.checked_out.contains(&actor.to_hash()) {
             return Err(VMError::ActorEmpty);
@@ -913,16 +1549,20 @@ impl ActorRegistry for ActorStore {
             return Err(CellError::PrunedCell.into());
         }
         let key = actor.to_hash();
-        let live = self.require_live(key)?.live.as_ref().unwrap();
+        let slot = self.require_live(key)?;
         let image = Cell::new(
             Vec::new(),
-            vec![CellRef::resident(code.clone()), live.child(1)?.clone()],
+            vec![
+                CellRef::resident(code.clone()),
+                slot.live.as_ref().unwrap().child(1)?.clone(),
+            ],
         )?;
+        drop(slot);
         if image.level() >= MAX_CELL_LEVEL {
             return Err(CellError::InvalidLevel.into());
         }
-        self.record_actor(key);
-        let live = self.actors.get_mut(&key).unwrap().live.as_mut().unwrap();
+        self.record_actor(key)?;
+        let live = self.live_mut(&key)?;
         live.code_bytes = code.payload().len() as u64;
         live.code = Some(code);
         live.retain_changes(image)?;
@@ -930,11 +1570,11 @@ impl ActorRegistry for ActorStore {
     }
 
     fn actor_usage(&self, actor: &ActorID) -> Result<u64, VMError> {
-        self.usage_slot(self.require_live(actor.to_hash())?)
+        self.usage_slot(&*self.require_live(actor.to_hash())?)
     }
 
     fn actor_capacity(&self, actor: &ActorID, height: u64) -> Result<u64, VMError> {
-        self.capacity_slot(self.require_live(actor.to_hash())?, height)
+        self.capacity_slot(&*self.require_live(actor.to_hash())?, height)
     }
 
     fn quote_storage(
@@ -958,33 +1598,30 @@ impl ActorRegistry for ActorStore {
         let units = bytes / self.params.unit_bytes;
         let key = actor.to_hash();
         self.record_pool();
-        self.record_actor(key);
+        self.record_actor(key)?;
         self.record_expiry(purchase.expiry_height);
         self.available_units = self
             .available_units
             .checked_sub(units)
             .ok_or(VMError::StorageArithmeticOverflow)?;
-        let current = self.actors[&key]
-            .leases
+        let leases = &mut self.slot_mut(&key)?.ok_or(VMError::ActorNotFound)?.leases;
+        let total = leases
             .get(&purchase.expiry_height)
             .copied()
-            .unwrap_or(0);
-        self.actors.get_mut(&key).unwrap().leases.insert(
-            purchase.expiry_height,
-            current
-                .checked_add(units)
-                .ok_or(VMError::StorageArithmeticOverflow)?,
-        );
+            .unwrap_or(0)
+            .checked_add(units)
+            .ok_or(VMError::StorageArithmeticOverflow)?;
+        leases.insert(purchase.expiry_height, total);
         self.expiries
             .entry(purchase.expiry_height)
             .or_default()
-            .insert(key);
+            .insert(key, total);
         Ok(Some(purchase))
     }
 
     fn validate_actor_storage(&self, actor: &ActorID, height: u64) -> Result<(), VMError> {
         let slot = self.require_live(actor.to_hash())?;
-        if self.usage_slot(slot)? <= self.capacity_slot(slot, height)? {
+        if self.usage_slot(&slot)? <= self.capacity_slot(&slot, height)? {
             Ok(())
         } else {
             Err(VMError::StorageCapacityExceeded)
@@ -992,10 +1629,11 @@ impl ActorRegistry for ActorStore {
     }
 
     fn exists(&self, actor: &ActorID) -> bool {
-        self.actors
-            .get(&actor.to_hash())
-            .and_then(|slot| slot.live.as_ref())
-            .is_some()
+        // A base that fails is the store's fault, which fails the block.
+        self.slot(&actor.to_hash())
+            .ok()
+            .flatten()
+            .is_some_and(|slot| slot.live.is_some())
     }
 
     fn push_checkpoint(&mut self) {
@@ -1011,6 +1649,9 @@ impl ActorRegistry for ActorStore {
         };
         if parent.pool.is_none() {
             parent.pool = child.pool;
+        }
+        if parent.count.is_none() {
+            parent.count = child.count;
         }
         if parent.pending.is_none() {
             parent.pending = child.pending;
@@ -1036,11 +1677,14 @@ impl ActorRegistry for ActorStore {
         self.record_checked_out();
         let ids: Vec<_> = std::mem::take(&mut self.checked_out).into_iter().collect();
         for id in &ids {
-            self.record_actor(*id);
+            // A checked-out actor was read to be checked out, and is held.
+            let _ = self.record_actor(*id);
             let slot = self.actors.get_mut(id).unwrap();
             slot.live = None;
             if slot.leases.is_empty() {
-                self.actors.remove(id);
+                self.record_count();
+                self.drop_actor(id);
+                self.count -= 1;
             }
         }
         ids.into_iter().map(ActorID::from).collect()
@@ -1054,7 +1698,7 @@ impl ActorRegistry for ActorStore {
             return Err(VMError::NonPortableInState);
         }
         let key = id.to_hash();
-        if self.actors.contains_key(&key) {
+        if self.slot(&key)?.is_some() {
             return Err(VMError::ActorAlreadyExists);
         }
         let state_bytes = Self::state_bytes(&state)?;
@@ -1074,14 +1718,16 @@ impl ActorRegistry for ActorStore {
             retained: RetainedCells::default(),
         };
         live.retain_changes(root)?;
-        self.record_actor(key);
-        self.actors.insert(
+        self.record_actor(key)?;
+        self.hold(
             key,
             ActorSlot {
                 live: Some(live),
                 leases: BTreeMap::new(),
             },
         );
+        self.record_count();
+        self.count += 1;
         Ok(())
     }
 }
@@ -1584,7 +2230,7 @@ mod tests {
         let protocol = graph.cells.get(&root.refs()[1].id()).unwrap();
         assert_eq!(
             protocol.payload(),
-            [&1u64.to_le_bytes()[..], &35u64.to_le_bytes()[..]].concat()
+            [&1u64.to_le_bytes()[..], &59u64.to_le_bytes()[..]].concat()
         );
         assert_eq!(protocol.refs().len(), 1);
         let leases = graph.cells.get(&protocol.refs()[0].id()).unwrap();
@@ -1978,7 +2624,12 @@ mod tests {
 
     #[test]
     fn leases_coalesce_expire_and_freeze_at_exact_heights() {
-        let params = small_params();
+        // Units of 256 bytes: one unit has to hold the actor alone, a 56-byte
+        // scalar state included.
+        let params = StorageParams {
+            unit_bytes: 256,
+            ..small_params()
+        };
         let state = Value::Scalar(Scalar::from(7u64));
         let mut store = ActorStore::new(params).unwrap();
         store
@@ -2007,7 +2658,7 @@ mod tests {
             BTreeMap::from([(2, 3)])
         );
         assert_eq!(store.actor_usage(&actor()).unwrap(), base_usage + 2);
-        assert_eq!(store.actor_capacity(&actor(), 1).unwrap(), 384);
+        assert_eq!(store.actor_capacity(&actor(), 1).unwrap(), 768);
         assert_eq!(store.actor_capacity(&actor(), 2).unwrap(), 0);
 
         let third = store
@@ -2023,7 +2674,7 @@ mod tests {
             BTreeMap::from([(2, 3), (3, 1)])
         );
         assert_eq!(store.actor_usage(&actor()).unwrap(), base_usage + 4);
-        assert_eq!(store.actor_capacity(&actor(), 2).unwrap(), 128);
+        assert_eq!(store.actor_capacity(&actor(), 2).unwrap(), 256);
 
         store.begin_block(1).unwrap();
         store.begin_block(2).unwrap();
@@ -2032,7 +2683,7 @@ mod tests {
             store.actors[&actor().to_hash()].leases,
             BTreeMap::from([(3, 1)])
         );
-        assert_eq!(store.actor_capacity(&actor(), 2).unwrap(), 128);
+        assert_eq!(store.actor_capacity(&actor(), 2).unwrap(), 256);
         store.assert_supply(2).unwrap();
 
         store.begin_block(3).unwrap();
@@ -2182,5 +2833,72 @@ mod tests {
             store.assert_supply(0),
             Err(StorageError::ExpiryIndexInvariant)
         );
+    }
+
+    #[test]
+    fn the_actor_root_is_kept_from_the_actors_touched_only() {
+        let params = small_params();
+        let mut store = ActorStore::new(params).unwrap();
+        // The root equals one built from every actor, and only the actors touched since the last were built again.
+        let check = |store: &mut ActorStore, touched: usize, what: &str| {
+            let root = store.actor_root().unwrap();
+            assert_eq!(root, store.rebuilt_actor_root().unwrap(), "{what}");
+            assert_eq!(store.root.updated, touched, "{what}: entries built");
+            root
+        };
+        let ids: Vec<_> = (1..=6u8).map(|n| ActorID::from([n; 32])).collect();
+        let code = || flamevm::code_cell(&vec![0]).unwrap();
+        for id in &ids {
+            store.deploy(id.clone(), code(), empty_state()).unwrap();
+        }
+        check(&mut store, 6, "deployed");
+        check(&mut store, 0, "nothing since");
+
+        store
+            .purchase_storage(&ids[0], params.unit_bytes, 0)
+            .unwrap()
+            .unwrap();
+        check(&mut store, 1, "a lease bought");
+        store.load_state(&ids[1]).unwrap();
+        store
+            .save_state(&ids[1], Value::Scalar(Scalar::from(7u64)))
+            .unwrap();
+        let before = check(&mut store, 1, "a state saved");
+
+        store.push_checkpoint();
+        store
+            .purchase_storage(&ids[2], params.unit_bytes, 0)
+            .unwrap()
+            .unwrap();
+        store.push_checkpoint();
+        store
+            .purchase_storage(&ids[3], params.unit_bytes, 0)
+            .unwrap()
+            .unwrap();
+        store.pop_checkpoint_commit();
+        check(&mut store, 2, "two leases bought");
+        store.pop_checkpoint_rollback();
+        assert_eq!(check(&mut store, 2, "rolled back"), before);
+
+        store.begin_block(1).unwrap();
+        store.begin_block(2).unwrap();
+        check(&mut store, 1, "a lease run out");
+        store.freeze_expired_actors().unwrap();
+        check(&mut store, 1, "frozen");
+
+        store.load_state(&ids[4]).unwrap();
+        assert_eq!(store.commit_tx_destructions(), vec![ids[4].clone()]);
+        check(&mut store, 1, "destroyed");
+        store.replay_destroy(&ids[5]).unwrap();
+        let before = check(&mut store, 1, "destroyed in replay");
+        assert_eq!(store.actors.len(), 4);
+
+        store.push_outer_checkpoint();
+        let new = ActorID::from([9; 32]);
+        store.deploy(new, code(), empty_state()).unwrap();
+        let undo = store.take_outer_checkpoint();
+        check(&mut store, 1, "deployed in a block");
+        store.apply_undo(undo);
+        assert_eq!(check(&mut store, 1, "the block undone"), before);
     }
 }

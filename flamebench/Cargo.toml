@@ -8,23 +8,19 @@ publish = false
 
 [dependencies]
 core_affinity = "0.8"
-curve25519-dalek = { version = "4", features = ["serde", "legacy_compatibility", "rand_core"] }
+decaf448 = { workspace = true }
 flamechain = { path = "../flamechain" }
 flamekd = { path = "../flamekd" }
 flamepayments = { path = "../flamepayments" }
 flamevm = { path = "../flamevm" }
 hex = "0.3"
 merlin = "3"
-musig = { path = "../musig" }
+musig = { workspace = true }
 rand = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-# Copied from flamevm, so Cargo resolves one `bulletproofs`.
-[dependencies.bulletproofs]
-git = "https://github.com/runflame/bulletproofs"
-branch = "develop"
-features = ["yoloproofs"]
+bulletproofs = { workspace = true }
 
 [dev-dependencies]
 criterion = "0.8"

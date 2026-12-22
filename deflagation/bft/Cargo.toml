@@ -1,0 +1,18 @@
+[package]
+name = "deflagation-bft"
+version = "0.1.0"
+edition = "2024"
+description = "Sans-io Simplex BFT over deflagation links: proposals, votes, certificates, sessions and the node-local timeout"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+[dependencies]
+rand = "0.10"
+rand_distr = "0.6"

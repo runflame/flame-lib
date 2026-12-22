@@ -33,15 +33,42 @@ are not in it:
   output, the `Data` entry right after it in its log, byte for byte and
   never parsed ([Confidential payments](../docs/payments.md#the-node)).
 
-All three live in memory and are rebuilt by replaying `blocks.bin`, except
-for the bulky bytes the indexes seldom read: effect logs, contracts and
-notes. Those are appended to `cold.bin` and read back on request, each
-checked against a hash its record keeps. `cold.bin` is a cache. Every start
-deletes it and replay writes it again, so a lost or corrupt one costs a
-restart, and a corrupt read is an error that says so, never wrong bytes.
-The only durable state this node has is `blocks.bin` and `genesis.json`. Block times are
-not its own: they belong to the core indexer, which keeps them in its own
-directory ([Times](#times)).
+All three live in the node's database, `node.redb` ([redb](https://docs.rs/redb)),
+behind a small store trait so another engine can replace it. The unspent set
+keeps the Utreexo forests themselves, node by node, and reads a proof off
+them when one is asked for. Bulky bytes (effect logs, contracts, notes,
+origins) are kept once each, by their SHA-256. Each block is written in one
+transaction of the database, with the tip it leads to, so a crash leaves the
+database at a block boundary. A block is archived in `blocks.bin` before its
+write is committed, so the database is never ahead of the archive; opening
+connects any block the archive has beyond it.
+
+The chain's own state (the actors and both accumulators) is checkpointed in
+the same write every `checkpoint_blocks` blocks (1000 by default): the last
+time and the accumulators whole, and each actor touched since the checkpoint
+before, one entry an actor in the `actors` table (an actor gone takes its
+entry with it). A node from a snapshot has written none of its actors yet,
+so its first checkpoint writes all of them. Opening reads the last
+checkpoint and every actor's entry, and replays, through the chain alone,
+only the blocks since. Block times are in the block headers ([Times](#times)).
+
+A node can start from a snapshot instead of genesis: a block's header and
+the state it commits to (`Node::install_snapshot`, into an empty data
+directory). `snapshot.bin` holds both: a `u64` little-endian length, the
+header's bytes, then the state. The node checks the state against the
+header, opens at that block and connects only the blocks above it. Its
+indexes start empty there, because the state keeps the accumulator's roots
+and no contracts; it takes the coins below it from a peer, each into its
+database as it comes. A node opened at genesis with no block yet may take a
+snapshot: its database, then holding genesis alone, is replaced. Each coin
+comes with what proves the transaction that created it under its block's
+header, and for an internal execution the transaction that sent its
+message, so the node keeps the records a replay would have made, the
+`transaction` result included; only a failed delivery's error text, which
+is not consensus, stays empty. It serves the coins on with the same proofs.
+Beyond them it has no proof, record or block below the snapshot, but it
+records a spend of an older contract. Nothing links the
+header to genesis: the caller must know the block belongs to this chain.
 
 ## The three files
 
@@ -78,8 +105,8 @@ network agree.
 **`flamed.toml`** is one node's local policy: where its data lives, where to
 listen, how often to mint, the fee it will not go below, and where the mock
 core indexer keeps its table (`indexer_dir`, `<data_dir>/indexer` by
-default), and where `cold.bin` goes (`cold_path`, `<data_dir>/cold.bin` by
-default; any scratch disk will do). None of it is consensus — the block header carries no timestamp,
+default), and how many blocks apart the chain's state is checkpointed
+(`checkpoint_blocks`, 1000 by default). None of it is consensus — the block interval only paces this node's own minting,
 and a fee floor is an opinion about what is worth relaying.
 
 `blocks.bin` sits beside them in the data directory: one record per block, a
@@ -187,35 +214,35 @@ not write, is invalid params. The format is for reading in a debugger and is
 promised to no one: pass a cursor back as it came, and expect it to change
 with any release.
 
-Each address's history is a list in chain order, kept in RAM and rebuilt
-by replay like the rest of the index. A page is a binary search into each
-list and a merge, so its cost is the page and the number of addresses, not
-the length of the history.
+Each address's history is a list in chain order in the database. A page
+reads each list whole, then binary-searches it and merges, so its cost grows
+with the length of the histories it reads.
 
 ## Times
 
-A Flame header has no time field, and none is planned: a block's time is the
-time of the Bitcoin block its `core_block_hash` names. A transaction has
-three times, each vouched for by someone different.
+A Flame header carries `time`, Unix milliseconds, stamped by its minter: the
+chain checks only that it is never before that of the last block below that
+carries one. Genesis carries none, and neither does a trivial closing block. A
+transaction has three times, each vouched for by someone different.
 
 | Field | Where | Who vouches for it |
 |---|---|---|
-| `time` | `BlockSummary`, and `ScanEntry` and `UnspentEntry` for the creating block | the core indexer |
-| `block_time` | `TransactionResult` | the core indexer, through the block |
+| `time` | `BlockSummary`, and `ScanEntry` and `UnspentEntry` for the creating block | the block's minter, in its header |
+| `block_time` | `TransactionResult` | the block's minter, through the block |
 | `locktime` | `TransactionSummary`, `PendingTransaction` | the sender: signed, never checked |
 | `received_at` | `PendingTransaction`, `TransactionResult`, and `UnspentEntry` while pending | this node's clock |
 
-All are Unix seconds. `time` and `block_time` are absent for genesis and for a
-block the indexer does not know. `received_at` is absent on a confirmed
-transaction this node never held pending, and after a restart, because the
-mempool is not durable and neither are its times.
+All are Unix seconds. `time` and `block_time` are absent for genesis. `received_at` is absent on a confirmed
+transaction this node never held pending. A confirmed transaction's time is
+kept in the database; a pending one's is lost with the mempool on a restart.
 
 **The core indexer** is the `CoreIndexer` trait in `src/indexer.rs`: `anchor`
 names the core block to commit in the next header and its time, and
 `time_of` gives back the time of a core block already anchored to. The
-minter calls `anchor`; `Node::open` calls `time_of` for every archived block
-while replaying, which is how a restarted node gets back the times it had.
-The node holds the times only in its block index.
+minter calls `anchor` and stamps the block with that time, or the parent's
+if that is later, so a block minted again after a failed try carries the
+same time. A node reads block times from the headers, its own blocks and
+those it received alike.
 
 `MockIndexer` is the only implementation, and it has no Bitcoin behind it.
 It anchors height `h` to `core_block_hash(h)`, the same devnet rule as
@@ -225,7 +252,7 @@ clock when the indexer first saw that height. Each one is appended to
 synced before `anchor` returns, so any time a block was shown with can be
 given back. A torn last line is dropped; any other bad line stops the node
 from starting. If the table is lost, the node still opens and serves every
-block, without times, and prints how many it could not time.
+block with its time.
 
 A real indexer replaces it through `Node::open_with` and the node stays the
 same. Several Flame blocks then anchor to one Bitcoin block and share its
@@ -243,13 +270,13 @@ delay the transaction; it is the sender's claim, covered by the TxID.
 ```console
 $ cargo run -p flamed --features devnet -- genesis \
       --chainparams flamed/configs/chainparams.toml --out ./genesis.json
-genesis be80ff0cc5819a66fbc57c13891f682abb45df0d2bdf97d71af5a626c68788fc with 1 allocation(s) -> ./genesis.json
+genesis bc4c8866b32c58b8aa9e6893c20855729297d13227e11a1258d5ba80a394352c with 1 allocation(s) -> ./genesis.json
 
 $ cargo run -p flamed --features devnet -- run --config flamed/configs/flamed.toml
 flamed: height 0 with 1 unspent contract(s), 0 block(s) archived
 flamed: serving JSON-RPC on http://127.0.0.1:8545
 flamed: minting every 5s
-block 1 1941e030099e5a7729ccc499743369501696408ccfdcb93ff0d9969e54e2f45b txs=0 dropped=0
+block 1 <hash, new every run: the header carries the time> txs=0 dropped=0
 ```
 
 Running `genesis` twice on the same network definition gives identical
@@ -260,7 +287,7 @@ same network by comparing files.
 $ curl -s -X POST -H 'content-type: application/json' \
     --data '{"jsonrpc":"2.0","id":1,"method":"tip","params":[]}' \
     http://127.0.0.1:8545
-{"jsonrpc":"2.0","id":1,"result":{"hash":"be80ff0c…","height":0,"contract_root":"fa4a1dea…"}}
+{"jsonrpc":"2.0","id":1,"result":{"hash":"563be4e6…","height":0,"contract_root":"fa4a1dea…"}}
 
 $ curl -s -X POST -H 'content-type: application/json' \
     --data '{"jsonrpc":"2.0","id":2,"method":"proof","params":["373dbd58…"]}' \
@@ -301,7 +328,7 @@ same full hash.
 | `/etc/flamed/flamed.toml` | [`configs/flamed.image.toml`](configs/flamed.image.toml): RPC on `0.0.0.0:8545`, data in `/var/lib/flamed` |
 | `/etc/flamed/chainparams.toml` | `configs/chainparams.toml` with the genesis holder replaced |
 | `/etc/flamed/genesis.json` | derived from it at build time |
-| `/var/lib/flamed` | the volume: `blocks.bin`, the mock indexer's times, and `cold.bin`, a cache rebuilt on every start |
+| `/var/lib/flamed` | the volume: `blocks.bin`, `node.redb` and the mock indexer's times |
 
 The genesis holder is the first receiving address of a BIP-39 mnemonic with
 no passphrase, the address a wallet restored from that phrase shows first.
@@ -343,15 +370,13 @@ an `any(test, ..)` arm there would name items that library does not have.
 
 Stated plainly, because each of these is a real limit and not a detail:
 
-- **Memory still grows with the chain, more slowly.** What has to stay in
-  memory does: one live Utreexo proof per unspent contract, which every
-  block rewrites, and per block and per contract, a small index record whose
-  bulk is in `cold.bin`. Undo records, a whole `Forest` each, are kept for
-  the newest `UNDO_DEPTH` (100) blocks only, so the chain cannot be rewound
-  further than that. Nothing rewinds it today: this node has no peers. A
-  long-lived `flamed run` is still bounded by memory, mostly by how many
-  contracts are unspent, and a restart does not help: replay rebuilds the
-  same state.
+- **The chain's state is in memory.** The actors live in memory, as the
+  chain keeps them; a checkpoint writes only those touched since the one
+  before, but opening reads them all back. The actor root is rebuilt from
+  every actor at each block. Undo records, a whole `Forest` each, are kept for the newest
+  `UNDO_DEPTH` (100) blocks only, so the chain cannot be rewound further than
+  that. The indexes, the unspent set and its forests are in the database,
+  not in memory.
 - **`scan` is bounded in questions, not in work.** At most 1024 predicates
   per call, but each one walks every contract ever created under it with the
   node lock held, and `since_height` filters records it has already walked
@@ -387,7 +412,6 @@ Stated plainly, because each of these is a real limit and not a detail:
 - **Block times are only as good as the indexer.** The mock's times are
   this machine's clock and can be lost with its directory. Nothing about
   them is consensus until a real indexer authenticates the core block.
-- **The mempool does not survive a restart**, and neither do the indexes —
-  they are rebuilt by replaying every block from genesis, one block at a
-  time, so the node is slowest to start exactly when it has been running
-  longest. Fine for a devnet; not a strategy for a long chain.
+- **The mempool does not survive a restart.** The indexes do: they are in
+  the database, and opening replays only the blocks since the last
+  checkpoint of the chain's state, through the chain alone.

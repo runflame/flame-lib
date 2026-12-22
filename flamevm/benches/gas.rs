@@ -4,10 +4,10 @@ extern crate criterion;
 use bulletproofs::r1cs::{ConstraintSystem, Prover as R1csProver, Verifier as R1csVerifier};
 use bulletproofs::{BulletproofGens, PedersenGens};
 use criterion::{black_box, BatchSize, Criterion};
-use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
-use curve25519_dalek::ristretto::{CompressedRistretto, RistrettoPoint};
-use curve25519_dalek::scalar::Scalar;
-use curve25519_dalek::traits::VartimeMultiscalarMul;
+use decaf448::constants::DECAF_BASEPOINT_POINT;
+use decaf448::decaf::{CompressedDecaf, DecafPoint};
+use decaf448::scalar::Scalar;
+use decaf448::traits::VartimeMultiscalarMul;
 use flamevm::{MultiscalarMul, Point};
 use merlin::Transcript;
 use musig::{BatchVerifier, Signature, VerificationKey};
@@ -37,8 +37,8 @@ fn hashes(c: &mut Criterion) {
 }
 
 fn point_decompression(c: &mut Criterion) {
-    let valid = RISTRETTO_BASEPOINT_POINT.compress();
-    let invalid = CompressedRistretto([0xff; 32]);
+    let valid = DECAF_BASEPOINT_POINT.compress();
+    let invalid = CompressedDecaf([0xff; 56]);
     c.bench_function("gas/point/decompress_valid", move |b| {
         b.iter(|| black_box(valid).decompress())
     });
@@ -107,7 +107,7 @@ fn r1cs_verification(c: &mut Criterion) {
 }
 
 fn msm(c: &mut Criterion) {
-    let point = Point::from_compressed(RISTRETTO_BASEPOINT_POINT.compress());
+    let point = Point::from_compressed(DECAF_BASEPOINT_POINT.compress());
     for &n in &[1usize, 8, 64, 256, 1_024] {
         let grow_point = point.clone();
         c.bench_function(&format!("gas/msm/grow/{}", n), move |b| {
@@ -123,7 +123,7 @@ fn msm(c: &mut Criterion) {
         let mut rng = StdRng::seed_from_u64(7);
         let scalars: Vec<_> = (0..n).map(|_| Scalar::random(&mut rng)).collect();
         let points: Vec<_> = (0..n)
-            .map(|_| RISTRETTO_BASEPOINT_POINT * Scalar::random(&mut rng))
+            .map(|_| DECAF_BASEPOINT_POINT * Scalar::random(&mut rng))
             .collect();
         let mut expression = MultiscalarMul::default();
         for (scalar, point) in scalars.iter().zip(&points) {
@@ -139,7 +139,7 @@ fn msm(c: &mut Criterion) {
         });
         c.bench_function(&format!("gas/msm/finalize/{}", n), move |b| {
             b.iter(|| {
-                black_box(RistrettoPoint::vartime_multiscalar_mul(
+                black_box(DecafPoint::vartime_multiscalar_mul(
                     black_box(&scalars),
                     black_box(&points),
                 ))

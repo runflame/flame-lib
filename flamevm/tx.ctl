@@ -2,7 +2,7 @@
 // R1CS proof, program graph, and canonical level-one pruned log reference.
 struct Tx {
     body: ^TxBody,
-    signature: [U8; 64],
+    signature: [U8; 112],
     r1cs_length: U16,
     r1cs_proof: [U8; r1cs_length],
 }

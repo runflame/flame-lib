@@ -43,9 +43,9 @@ fn pushstr_overlong_length_is_bounded_not_oom() {
 
 #[test]
 fn pushint_full_rejects_noncanonical_high_bit() {
-    // 2^255 exceeds the scalar modulus and is rejected at parse time.
-    let mut bytes = [0u8; 32];
-    bytes[31] = 0x80;
+    // 2^447 exceeds the scalar modulus and is rejected at parse time.
+    let mut bytes = [0u8; 56];
+    bytes[55] = 0x80;
     let mut script = vec![0x18];
     script.extend_from_slice(&bytes);
     let err = ScriptBuilder::parse(&script).unwrap_err();

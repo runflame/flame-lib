@@ -1,7 +1,7 @@
 //! The transfer builder: a cleartext spend, a confidential spend, the
 //! opening checks, and the wire test that is this phase's whole point.
 
-use curve25519_dalek::scalar::Scalar as DalekScalar;
+use decaf448::scalar::Scalar as DalekScalar;
 use flamechain::utreexo::Proof;
 use flamekd::{util, Network};
 use flamevm::{
@@ -187,7 +187,7 @@ fn a_confidential_spend_publishes_no_amounts() {
 
     // The spend is where the leak lived. Nothing about the spent amount may
     // appear: not the quantity as eight little-endian bytes, not the same
-    // quantity as a 32-byte scalar, not either blinding factor.
+    // quantity as a 56-byte scalar, not either blinding factor.
     let (bytes, _) = confidential_spend(&account, &payment, 1_000, &mut rng);
     assert!(
         !contains(&bytes, &opening.qty.to_le_bytes()),
@@ -195,7 +195,7 @@ fn a_confidential_spend_publishes_no_amounts() {
     );
     assert!(
         !contains(&bytes, &Scalar::from(opening.qty).to_bytes()),
-        "the spent quantity must not appear as a 32-byte scalar"
+        "the spent quantity must not appear as a 56-byte scalar"
     );
     assert!(
         !contains(&bytes, opening.qty_blinding.as_bytes()),

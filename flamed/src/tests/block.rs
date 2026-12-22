@@ -301,12 +301,12 @@ fn blocks_include_internal_executions_in_order_and_survive_replay() {
     assert!(empty.executions.is_empty());
     let expected = vec![genesis_block, deployed, updated, failed, empty];
     let tip = node.tip();
-    let count = node.utxo_count();
+    let count = node.utxo_count().expect("reads");
     for block in &expected {
         assert_eq!(node.block(block.summary.header.height).unwrap(), *block);
     }
     assert_eq!(node.tip(), tip);
-    assert_eq!(node.utxo_count(), count);
+    assert_eq!(node.utxo_count().expect("reads"), count);
     drop(node);
 
     let node = Node::open(&genesis, &cfg).unwrap();
@@ -468,6 +468,10 @@ async fn block_over_http_matches_archive_and_rejects_invalid_heights() {
     assert_eq!(
         block.summary.header.state.available_storage_units,
         archived.header.state.available_storage_units,
+    );
+    assert_eq!(
+        block.summary.header.state.blocks,
+        archived.header.state.blocks.0
     );
     let genesis_block = node.block(0).unwrap();
     let (addr, handle) = crate::rpc::serve(Arc::new(Mutex::new(node)), cfg.rpc_bind)

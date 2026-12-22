@@ -3,8 +3,10 @@
 use cells::{
     read_cell, Cell, CellBuilder, CellDecode, CellEncode, CellError, CellReader, CellRef, CellSlice,
 };
-use curve25519_dalek::ristretto::CompressedRistretto;
+use decaf448::decaf::CompressedDecaf;
 
+use crate::crypto::POINT_LEN;
+use crate::scalar::SCALAR_LEN;
 use crate::{ClearToken, Commitment, Dict, Point, Scalar, Token, Value};
 
 /// Bound recursive typed decoding independently of witness availability or gas.
@@ -23,7 +25,8 @@ impl CellDecode for Scalar {
         resolver: &mut R,
     ) -> Result<Self, CellError> {
         slice.try_load(|slice| {
-            Self::from_bytes(<[u8; 32]>::decode(slice, resolver)?).ok_or(CellError::InvalidFormat)
+            Self::from_bytes(<[u8; SCALAR_LEN]>::decode(slice, resolver)?)
+                .ok_or(CellError::InvalidFormat)
         })
     }
 }
@@ -40,7 +43,9 @@ impl CellDecode for Point {
         slice: &mut CellSlice<'_>,
         resolver: &mut R,
     ) -> Result<Self, CellError> {
-        Ok(Self::from_bytes(<[u8; 32]>::decode(slice, resolver)?))
+        Ok(Self::from_bytes(<[u8; POINT_LEN]>::decode(
+            slice, resolver,
+        )?))
     }
 }
 
@@ -58,8 +63,8 @@ impl CellDecode for Token {
         resolver: &mut R,
     ) -> Result<Self, CellError> {
         slice.try_load(|slice| {
-            let qty = CompressedRistretto(<[u8; 32]>::decode(slice, resolver)?);
-            let flv = CompressedRistretto(<[u8; 32]>::decode(slice, resolver)?);
+            let qty = CompressedDecaf(<[u8; POINT_LEN]>::decode(slice, resolver)?);
+            let flv = CompressedDecaf(<[u8; POINT_LEN]>::decode(slice, resolver)?);
             Ok(Self::new(Commitment::Closed(qty), Commitment::Closed(flv)))
         })
     }
@@ -259,12 +264,12 @@ mod tests {
             scalar
         );
         assert_eq!(
-            Point::from_bytes([7; 32]).to_cell().unwrap().payload(),
-            &[7; 32]
+            Point::from_bytes([7; 56]).to_cell().unwrap().payload(),
+            &[7; 56]
         );
         let token = Token::cleartext(Scalar::ONE, scalar).unwrap();
         let cell = token.to_cell().unwrap();
-        assert_eq!(cell.payload().len(), 64);
+        assert_eq!(cell.payload().len(), 112);
         assert!(cell.refs().is_empty());
         assert_eq!(
             Token::from_cell(&cell, &mut ())
@@ -302,9 +307,9 @@ mod tests {
         let token = ClearToken::new(-Scalar::ONE, Scalar::from(17u64));
         assert!(!token.is_portable());
         let cell = token.to_cell().unwrap();
-        assert_eq!(cell.payload().len(), 64);
-        assert_eq!(&cell.payload()[..32], token.qty().as_bytes());
-        assert_eq!(&cell.payload()[32..], token.flv().as_bytes());
+        assert_eq!(cell.payload().len(), 112);
+        assert_eq!(&cell.payload()[..56], token.qty().as_bytes());
+        assert_eq!(&cell.payload()[56..], token.flv().as_bytes());
         let value = Value::ClearToken(token).to_cell().unwrap();
         assert!(
             matches!(Value::from_cell(&value, &mut ()).unwrap(), Value::ClearToken(t) if t.qty() == -Scalar::ONE)
@@ -380,7 +385,7 @@ mod tests {
             vec![0],
             vec![5],
             vec![255],
-            [vec![0], vec![255; 32]].concat(),
+            [vec![0], vec![255; 56]].concat(),
         ] {
             let cell = Cell::new(payload, vec![]).unwrap();
             let mut slice = CellSlice::new(&cell);
@@ -396,8 +401,8 @@ mod tests {
     }
 
     fn wrap_dict(value: Cell) -> Cell {
-        let mut trie = Trie::new(32).unwrap();
-        trie.insert(&[0; 32], value, &mut ()).unwrap();
+        let mut trie = Trie::new(SCALAR_LEN).unwrap();
+        trie.insert(&[0; SCALAR_LEN], value, &mut ()).unwrap();
         let mut dict = CellBuilder::new();
         dict.store_u64(1)
             .unwrap()

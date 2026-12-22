@@ -14,9 +14,9 @@ use crate::error::Error;
 
 const FLAME_DECIMALS: usize = 8;
 
-/// A token flavor: the 32-byte canonical scalar every token carries.
+/// A token flavor: the 56-byte canonical scalar every token carries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Flavor(pub [u8; 32]);
+pub struct Flavor(pub [u8; flamevm::SCALAR_LEN]);
 
 impl Flavor {
     /// Native Flame, `FLAME_FLAVOR`.
@@ -29,9 +29,9 @@ impl Flavor {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Flavor, Error> {
-        <[u8; 32]>::try_from(bytes)
+        <[u8; flamevm::SCALAR_LEN]>::try_from(bytes)
             .map(Flavor)
-            .map_err(|_| Error::Invalid(format!("flavor of {} bytes, expected 32", bytes.len())))
+            .map_err(|_| Error::Invalid(format!("flavor of {} bytes, expected 56", bytes.len())))
     }
 
     pub fn to_hex(&self) -> String {
@@ -39,7 +39,7 @@ impl Flavor {
     }
 }
 
-/// `FLM` for Flame, the 64-digit hex otherwise.
+/// `FLM` for Flame, the 112-digit hex otherwise.
 impl fmt::Display for Flavor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.is_flame() {
@@ -50,7 +50,7 @@ impl fmt::Display for Flavor {
     }
 }
 
-/// `FLM` (any case) or 64 hex digits.
+/// `FLM` (any case) or 112 hex digits.
 impl FromStr for Flavor {
     type Err = Error;
 

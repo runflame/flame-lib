@@ -8,9 +8,10 @@ const NODE_HEADER: usize = 3; // child mask + u16 label length
 
 /// Largest fixed key supported by the recursive mutation implementation.
 ///
-/// ponytail: keep recursion bounded to the current Scalar use; switch mutation
-/// to iterative path rebuilding before increasing this limit.
-pub const MAX_TRIE_KEY_BYTES: usize = 32;
+/// A decaf448 scalar, the widest key in use. Mutation recurses once per
+/// branch, at most 4 · 56 = 224 frames deep; switch it to iterative path
+/// rebuilding before increasing this limit further.
+pub const MAX_TRIE_KEY_BYTES: usize = 56;
 
 /// A content-addressed radix-4 Patricia trie.
 ///
@@ -1031,6 +1032,35 @@ mod tests {
                 max: MAX_TRIE_KEY_BYTES
             }) if actual == MAX_TRIE_KEY_BYTES + 1
         ));
+    }
+
+    #[test]
+    fn widest_key_builds_and_dismantles_the_deepest_trie() {
+        // Key i has its first i radix-4 digits set, the rest clear: every key
+        // branches off the next one digit deeper, a branch at every digit.
+        let digits = 4 * MAX_TRIE_KEY_BYTES;
+        let key = |i: usize| {
+            let mut key = [0u8; MAX_TRIE_KEY_BYTES];
+            for digit in 0..i {
+                key[digit / 4] |= 3 << (6 - 2 * (digit % 4));
+            }
+            key
+        };
+        assert_eq!(MAX_TRIE_KEY_BYTES, 56, "a decaf448 scalar is a key");
+        let mut trie = Trie::new(MAX_TRIE_KEY_BYTES).unwrap();
+        for i in 0..=digits {
+            trie.insert(&key(i), value(i as u8), &mut ()).unwrap();
+        }
+        for i in 0..=digits {
+            assert_eq!(
+                trie.get(&key(i), &mut ()).unwrap().map(|cell| cell.id()),
+                Some(value(i as u8).id())
+            );
+        }
+        for i in 0..=digits {
+            assert!(trie.remove(&key(i), &mut ()).unwrap().is_some());
+        }
+        assert_eq!(trie.root_id(), None);
     }
 
     #[test]

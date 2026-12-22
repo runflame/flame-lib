@@ -37,8 +37,8 @@
 //! receive.viewing_key_at(0, 0); // no such method on a ReceiveAccount
 //! ```
 
-use curve25519_dalek::ristretto::CompressedRistretto;
-use curve25519_dalek::scalar::Scalar as DalekScalar;
+use decaf448::decaf::CompressedDecaf;
+use decaf448::scalar::Scalar as DalekScalar;
 use flamekd::{util, Network, ReceivingAddress, RecvKey, SpendKey, ViewKey, HARDENED};
 use flamevm::Predicate;
 
@@ -318,7 +318,7 @@ impl<K: AccountKey> Account<K> {
     ///
     /// The scan re-derives `2 × (next_index + gap)` addresses and caches
     /// nothing, so `gap` is the caller's cost budget.
-    pub fn owns(&self, point: &CompressedRistretto, gap: u32) -> Option<(u32, u32)> {
+    pub fn owns(&self, point: &CompressedDecaf, gap: u32) -> Option<(u32, u32)> {
         let limit = self.next_index.saturating_add(gap);
         for branch in [util::RECEIVING, util::CHANGE] {
             // An `Option` return leaves nowhere to report a derivation

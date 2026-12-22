@@ -1,0 +1,25 @@
+[package]
+name = "deflagation"
+version = "0.1.0"
+edition = "2024"
+description = "Sans-io network node"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+[features]
+default = []
+## Lets a node take any random number generator, not only a cryptographically secure one: for tests and simulations.
+insecure-rng = []
+
+[dependencies]
+rand_core = "0.10"
+
+[dev-dependencies]
+rand = { version = "0.10", default-features = false, features = ["std_rng"] }

@@ -116,7 +116,7 @@ The graph of transactions remains public to efficiently prevent double-spending.
 
 Non-trivial contracts can keep their parameters, such as prices, expiration times and counters, hidden at a low cost and verify constraints on private values without revealing those values. Predicates use the Taproot scheme to pack an arbitrarily large set of conditions into a single public key. This allows users to avoid revealing contract logic in the first place. If all parties to a contract cooperate, for example by closing a payment channel normally without forced settlement, the network only has to see an aggregated signature, so neither the number of parties nor the nature of the contract has to be published. If the parties do not cooperate, Taproot allows a required subset of conditions to be revealed and verified while keeping all the others secret.
 
-The programmable constraint system, pioneered in Interstellar’s ZkVM and available within external transactions, is based on Bulletproofs [BP], Ristretto [RT] and Merlin [MR]. FlameVM provides types for arithmetic and logical expressions on hidden values that become part of a single arithmetic circuit subject to a single zero-knowledge proof. Every secret value starts as a Pedersen commitment [PC] and becomes part of one or more linear expressions. These expressions are combined into Boolean constraints, which together form the dynamically constructed constraint system.
+The programmable constraint system, pioneered in Interstellar’s ZkVM and available within external transactions, is based on Bulletproofs [BP], decaf448 [RT] and Merlin [MR]. FlameVM provides types for arithmetic and logical expressions on hidden values that become part of a single arithmetic circuit subject to a single zero-knowledge proof. Every secret value starts as a Pedersen commitment [PC] and becomes part of one or more linear expressions. These expressions are combined into Boolean constraints, which together form the dynamically constructed constraint system.
 
 ![Constraints](img/10-constraints.png)
 
@@ -223,11 +223,11 @@ Bitcoin miners may find it beneficial to strengthen Flame’s security by reject
 
 **Message:** an effect of a transaction that asynchronously delivers a *payload* to an *actor*.
 
-**Scalar:** an integer modulo 2²⁵² + 27742317777372353535851937790883648493 (the Ristretto group order).
+**Scalar:** an integer modulo 2⁴⁴⁶ − 13818066809895115352007386748515426880336692474882178609894547503885 (the decaf448 group order).
 
-**Point:** an element of the *Ristretto* group used to represent a public key, a commitment or a predicate.
+**Point:** an element of the *decaf448* group used to represent a public key, a commitment or a predicate.
 
-**Ristretto:** a prime-order group based on Curve25519.
+**decaf448:** a prime-order group based on Ed448-Goldilocks.
 
 **Commitment:** a Pedersen commitment to a value *v* in the form *v·G + f·H*, where *G* is the primary base point, *H* is an independently derived generator whose discrete-log relation to *G* is assumed unknown, and *f* is a blinding scalar.
 

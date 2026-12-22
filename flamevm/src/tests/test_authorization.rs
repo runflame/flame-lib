@@ -13,11 +13,11 @@ fn run_external_to_end(vm: &mut VM) -> Result<(), VMError> {
     Ok(())
 }
 
-fn signcall_signature(program: &[u8], secret: u64) -> (CompressedRistretto, [u8; 64]) {
+fn signcall_signature(program: &[u8], secret: u64) -> (CompressedDecaf, [u8; 112]) {
     signcall_cell_signature(&crate::code_cell(program).unwrap(), secret)
 }
 
-fn signcall_cell_signature(program: &Cell, secret: u64) -> (CompressedRistretto, [u8; 64]) {
+fn signcall_cell_signature(program: &Cell, secret: u64) -> (CompressedDecaf, [u8; 112]) {
     let (verification_key, signing_key) = signing_keypair(secret);
     let message = VM::signcall_message(program);
     let signature =
@@ -191,7 +191,7 @@ fn signcall_ignores_unrelated_annotations_on_authenticated_program_cell() {
         .push_int(0u64)
         .return_()
         .to_bytecode();
-    source.resize(32, 0x1d);
+    source.resize(56, 0x1d);
     let (key, signature) = signcall_signature(&source, 44);
     let contract = Contract::new(
         Predicate::opaque(key),
@@ -218,9 +218,9 @@ fn signcall_ignores_unrelated_annotations_on_authenticated_program_cell() {
 }
 
 fn internal_signcall_code(
-    verification_key: CompressedRistretto,
+    verification_key: CompressedDecaf,
     program: Vec<u8>,
-    signature: [u8; 64],
+    signature: [u8; 112],
 ) -> Cell {
     ScriptBuilder::new()
         .drop_() // incoming message unit
@@ -249,7 +249,7 @@ fn signtx_pours_payload_and_records_txbound_sig() {
         .push_int(1u64)
         .push_int(2u64)
         .dict()
-        .push_point([0xaa; 32])
+        .push_point([0xaa; 56])
         .contract()
         .signtx()
         .to_bytecode();
@@ -265,7 +265,7 @@ fn signtx_pours_payload_and_records_txbound_sig() {
         DeferredSig::TxBound {
             verification_key, ..
         } => {
-            assert_eq!(verification_key.as_bytes(), &[0xaa; 32]);
+            assert_eq!(verification_key.as_bytes(), &[0xaa; 56]);
         }
         DeferredSig::Explicit { .. } => panic!("expected TxBound, got Explicit"),
     }
@@ -274,7 +274,7 @@ fn signtx_pours_payload_and_records_txbound_sig() {
 #[test]
 fn signtx_prepays_aggregate_signature_work() {
     let contract = Contract::new(
-        Predicate::opaque(CompressedRistretto([0xaa; 32])),
+        Predicate::opaque(CompressedDecaf([0xaa; 56])),
         Anchor([0x41; 32]),
         test_payload(Vec::new()),
     )
@@ -312,14 +312,14 @@ fn signcall_records_explicit_sig_and_runs_program() {
         .push_int(0u64)
         .return_()
         .to_bytecode();
-    let sig_bytes = [0u8; 64];
+    let sig_bytes = [0u8; 112];
 
     let script = ScriptBuilder::new()
         .push_int(5u64) // payload [5]
-        .push_point([0xaa; 32])
+        .push_point([0xaa; 56])
         .contract()
         .push_cell(crate::code_cell(&prog).unwrap()) // inner program graph
-        .push_literal(CellValue::from_bytes(sig_bytes.to_vec()).unwrap()) // 64-byte sig
+        .push_literal(CellValue::from_bytes(sig_bytes.to_vec()).unwrap()) // 112-byte sig
         .push_int(1024u64) // gas
         .push_int(0u64) // unit request
         .signcall();
@@ -337,7 +337,7 @@ fn signcall_records_explicit_sig_and_runs_program() {
             message,
             signature,
         } => {
-            assert_eq!(verification_key.as_bytes(), &[0xaa; 32]);
+            assert_eq!(verification_key.as_bytes(), &[0xaa; 56]);
             assert_eq!(signature, &sig_bytes);
             // message must be the program-only Merlin transcript output.
             assert_eq!(message.len(), 32);
@@ -400,10 +400,10 @@ fn signcall_message_binds_only_to_program_not_to_contract() {
             .push_int(0u64)
             .return_()
             .to_bytecode();
-        let sig = [0u8; 64];
+        let sig = [0u8; 112];
         let script = ScriptBuilder::new()
             .push_int(5u64)
-            .push_point([predicate_byte; 32])
+            .push_point([predicate_byte; 56])
             .contract()
             .push_cell(crate::code_cell(&prog).unwrap())
             .push_literal(CellValue::from_bytes(sig.to_vec()).unwrap())
@@ -438,7 +438,7 @@ fn signcall_rejects_wrong_signature_length() {
         .to_bytecode();
     let script = ScriptBuilder::new()
         .push_int(5u64)
-        .push_point([0xaa; 32])
+        .push_point([0xaa; 56])
         .contract()
         .push_cell(crate::code_cell(&prog).unwrap())
         .push_literal(CellValue::from_bytes(vec![0u8; 63]).unwrap()) // bad: 63-byte sig
@@ -456,7 +456,7 @@ fn signcall_rejects_wrong_signature_length() {
 #[test]
 fn internal_signtx_rejects_before_consuming_contract() {
     let contract = Contract::new(
-        Predicate::opaque(CompressedRistretto([0xaa; 32])),
+        Predicate::opaque(CompressedDecaf([0xaa; 56])),
         Anchor([0x42; 32]),
         test_payload(Vec::new()),
     )
@@ -519,10 +519,10 @@ fn signcall_rejects_widetoken_argument() {
     let script = ScriptBuilder::new()
         .push_int(0u64)
         .dict()
-        .push_point([0xaa; 32])
+        .push_point([0xaa; 56])
         .contract()
         .push_literal(CellValue::from_bytes(Vec::new()).unwrap())
-        .push_literal(CellValue::from_bytes(vec![0u8; 64]).unwrap())
+        .push_literal(CellValue::from_bytes(vec![0u8; 112]).unwrap())
         .push_int(1_024u64)
         .push_int(1u64)
         .fee()
@@ -552,10 +552,10 @@ fn signcall_explicit_sig_batch_verifies_correctly() {
     //
     // (Full prove+verify-via-script path is covered by
     // `test_proof_pipeline`; this test isolates the batch check.)
-    use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
-    use curve25519_dalek::scalar::Scalar as DalekScalar;
+    use decaf448::constants::DECAF_BASEPOINT_TABLE;
+    use decaf448::scalar::Scalar as DalekScalar;
     let sk = DalekScalar::from(42u64);
-    let vk_point = (RISTRETTO_BASEPOINT_TABLE * &sk).compress();
+    let vk_point = (DECAF_BASEPOINT_TABLE * &sk).compress();
     // Build the message exactly as `op_signcall`'s
     // `signcall_message(program)` helper does.
     let inner_prog = vec![0x1c]; // drop
@@ -581,10 +581,10 @@ fn signcall_explicit_sig_batch_verifies_correctly() {
 fn signcall_tampered_sig_batch_rejects() {
     // Verify that a tampered sig fails the batch check (the same
     // path that Verifier::verify uses for Explicit sigs).
-    use curve25519_dalek::constants::RISTRETTO_BASEPOINT_TABLE;
-    use curve25519_dalek::scalar::Scalar as DalekScalar;
+    use decaf448::constants::DECAF_BASEPOINT_TABLE;
+    use decaf448::scalar::Scalar as DalekScalar;
     let sk = DalekScalar::from(42u64);
-    let vk_point = (RISTRETTO_BASEPOINT_TABLE * &sk).compress();
+    let vk_point = (DECAF_BASEPOINT_TABLE * &sk).compress();
     let inner_prog = vec![0x1c];
     let mut prog_t = merlin::Transcript::new(b"flamevm.signcall");
     prog_t.append_message(b"program", &crate::code_cell(&inner_prog).unwrap().id());
@@ -848,7 +848,7 @@ fn phase20_spurious_signature_when_no_txbound() {
     // valid signature must be rejected when the VM emitted no
     // TxBound items.
     let sig = musig::Signature {
-        R: curve25519_dalek::ristretto::CompressedRistretto([0u8; 32]),
+        R: decaf448::decaf::CompressedDecaf([0u8; 56]),
         s: DalekScalar::from(0u64),
     };
     let pc_gens_v = PedersenGens::default();
@@ -994,10 +994,10 @@ fn phase20_signature_over_wrong_txid_rejected() {
 #[test]
 fn signcall_selfid_errors_no_actor_context() {
     let prog = ScriptBuilder::new().selfid().to_bytecode();
-    let sig_bytes = [0u8; 64];
+    let sig_bytes = [0u8; 112];
     let script = ScriptBuilder::new()
         .push_int(5u64)
-        .push_point([0xaa; 32])
+        .push_point([0xaa; 56])
         .contract()
         .push_cell(crate::code_cell(&prog).unwrap())
         .push_literal(CellValue::from_bytes(sig_bytes.to_vec()).unwrap())

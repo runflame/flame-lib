@@ -22,7 +22,7 @@ fn builder_bytes(bytes: &[u8]) -> ScriptBuilder {
 
 #[test]
 fn read_point_success() {
-    let mut bytes = vec![0x55u8; 32];
+    let mut bytes = vec![0x55u8; 56];
     bytes.push(0xaa);
     let mut vm = vm_with_script(
         ScriptBuilder::new()
@@ -34,7 +34,7 @@ fn read_point_success() {
     run_to_end(&mut vm).unwrap();
     assert_bytes(&vm.current_call.stack[0], &[0xaa]);
     match &vm.current_call.stack[1] {
-        Value::Point(p) => assert_eq!(p.to_bytes(), [0x55u8; 32]),
+        Value::Point(p) => assert_eq!(p.to_bytes(), [0x55u8; 56]),
         other => panic!("expected Point, got {}", value_kind(other)),
     }
     assert_int(&vm.current_call.stack[2], Scalar::from(1u64));
@@ -44,7 +44,7 @@ fn read_point_success() {
 fn read_point_too_short() {
     let mut vm = vm_with_script(
         ScriptBuilder::new()
-            .push_literal(s(&[0; 31]))
+            .push_literal(s(&[0; 55]))
             .slice()
             .read_point()
             .to_bytecode(),

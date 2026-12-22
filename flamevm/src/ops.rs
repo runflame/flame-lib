@@ -1,9 +1,9 @@
 //! Definition of all instructions in FlameVM,
 //! their codes and decoding/encoding utility functions.
 
-use crate::crypto::Point;
+use crate::crypto::{Point, POINT_LEN};
 use crate::errors::VMError;
-use crate::scalar::Scalar;
+use crate::scalar::{Scalar, SCALAR_LEN};
 use crate::CellValue;
 use core::convert::TryFrom;
 use std::sync::Arc;
@@ -77,7 +77,7 @@ const OP_NEG: u8 = 0x52;
 const OP_ADD: u8 = 0x53;
 const OP_MUL: u8 = 0x54;
 const OP_DIVMOD: u8 = 0x55;
-const OP_MOD252: u8 = 0x56;
+const OP_MOD446: u8 = 0x56;
 const OP_NOT: u8 = 0x57;
 const OP_AND: u8 = 0x58;
 const OP_OR: u8 = 0x59;
@@ -222,7 +222,7 @@ pub enum Instruction {
     Add,              // x y add → z
     Mul,              // x y mul → z
     DivMod,           // x z divmod → d r
-    Mod252,           // bytes mod252 → int
+    Mod446,           // bytes mod446 → int
     Not,              // x not → y
     And,              // a b and → c
     Or,               // a b or → c
@@ -303,7 +303,7 @@ impl Instruction {
             Instruction::CellLiteral(_) => op(w, OP_PUSHCELL),
             Instruction::PushPoint(p) => {
                 op(w, OP_PUSHPOINT);
-                // Always serializes the canonical 32-byte form;
+                // Always serializes the canonical 56-byte form;
                 // witness variants compute their compressed point.
                 w.extend_from_slice(&p.to_bytes())
             }
@@ -352,7 +352,7 @@ impl Instruction {
             Instruction::Add => op(w, OP_ADD),
             Instruction::Mul => op(w, OP_MUL),
             Instruction::DivMod => op(w, OP_DIVMOD),
-            Instruction::Mod252 => op(w, OP_MOD252),
+            Instruction::Mod446 => op(w, OP_MOD446),
             Instruction::Not => op(w, OP_NOT),
             Instruction::And => op(w, OP_AND),
             Instruction::Or => op(w, OP_OR),
@@ -449,7 +449,7 @@ impl Instruction {
     pub fn encoded_size(&self) -> usize {
         match self {
             Self::PushInt(value) => 1 + push_int_parts(value).1,
-            Self::PushPoint(_) => 33,
+            Self::PushPoint(_) => 1 + POINT_LEN,
             Self::Label(n) | Self::Jump(n) | Self::JumpIf(n) => 1 + subvarint_size(u64::from(*n)),
             _ => 1,
         }
@@ -516,8 +516,8 @@ impl Instruction {
             OP_PUSHINT128_NEG => parse_pushint_n(reader, 16, true),
             OP_PUSHINT_FULL => parse_pushint_full(reader),
             OP_PUSHPOINT => {
-                let mut buf = [0u8; 32];
-                buf.copy_from_slice(take_bytes(reader, 32)?);
+                let mut buf = [0u8; POINT_LEN];
+                buf.copy_from_slice(take_bytes(reader, POINT_LEN)?);
                 Ok(Instruction::PushPoint(Point::from_bytes(buf)))
             }
             OP_PUSHTOKEN => Ok(Instruction::PushToken),
@@ -559,7 +559,7 @@ impl Instruction {
             OP_ADD => Ok(Instruction::Add),
             OP_MUL => Ok(Instruction::Mul),
             OP_DIVMOD => Ok(Instruction::DivMod),
-            OP_MOD252 => Ok(Instruction::Mod252),
+            OP_MOD446 => Ok(Instruction::Mod446),
             OP_NOT => Ok(Instruction::Not),
             OP_AND => Ok(Instruction::And),
             OP_OR => Ok(Instruction::Or),
@@ -667,10 +667,10 @@ fn encode_push_int(i: &Scalar, bytes: &mut Vec<u8>) {
     bytes.extend_from_slice(&payload[..width]);
 }
 
-fn push_int_parts(i: &Scalar) -> (u8, usize, [u8; 32]) {
+fn push_int_parts(i: &Scalar) -> (u8, usize, [u8; SCALAR_LEN]) {
     if let Some(n) = i.to_u64() {
         if n <= OP_PUSH_SMALL_MAX as u64 {
-            return (n as u8, 0, [0; 32]);
+            return (n as u8, 0, [0; SCALAR_LEN]);
         }
     }
     let negative = -*i;
@@ -681,7 +681,7 @@ fn push_int_parts(i: &Scalar) -> (u8, usize, [u8; 32]) {
         Some(n) if n <= u16::MAX as u128 => (OP_PUSHINT16_POS, 2),
         Some(n) if n <= u64::MAX as u128 => (OP_PUSHINT64_POS, 8),
         Some(_) => (OP_PUSHINT128_POS, 16),
-        None => return (OP_PUSHINT_FULL, 32, i.to_bytes()),
+        None => return (OP_PUSHINT_FULL, SCALAR_LEN, i.to_bytes()),
     };
     (
         positive_tag + u8::from(is_negative),
@@ -763,8 +763,8 @@ fn parse_pushint_n(
 }
 
 fn parse_pushint_full(reader: &mut &[u8]) -> Result<Instruction, VMError> {
-    let mut buf = [0u8; 32];
-    buf.copy_from_slice(take_bytes(reader, 32)?);
+    let mut buf = [0u8; SCALAR_LEN];
+    buf.copy_from_slice(take_bytes(reader, SCALAR_LEN)?);
     let int = Scalar::from_bytes(buf).ok_or(VMError::InvalidScalarEncoding)?;
     // Full form is only for residues whose value and modular negation both
     // exceed 128 bits; either compact endpoint must use its narrower opcode.
@@ -875,7 +875,7 @@ mod tests {
             (u128_top, "16ffffffffffffffffffffffffffffffff"),
             (
                 u128_next,
-                "180000000000000000000000000000000001000000000000000000000000000000",
+                "180000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000",
             ),
             (Scalar::from(-1i64), "1101"),
             (Scalar::from(-255i64), "11ff"),
@@ -887,7 +887,7 @@ mod tests {
             (-u128_top, "17ffffffffffffffffffffffffffffffff"),
             (
                 -u128_next,
-                "18edd3f55c1a631258d69cf7a2def9de14ffffffffffffffffffffffffffffff0f",
+                "18f34458ab92c27823558fc58d72c26c218f36d6ae49db4ec4e923ca7cffffffffffffffffffffffffffffffffffffffffffffffffffffff3f",
             ),
         ] {
             let encoded = Instruction::PushInt(value).encode_to_vec();
@@ -903,7 +903,7 @@ mod tests {
 
     #[test]
     fn pushint_full_rejects_noncanonical_or_compact_residues() {
-        let modulus = bytes("edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010");
+        let modulus = bytes("f34458ab92c27823558fc58d72c26c219036d6ae49db4ec4e923ca7cffffffffffffffffffffffffffffffffffffffffffffffffffffff3f");
         let compact = [
             Scalar::ZERO,
             Scalar::from(u128::MAX),
@@ -912,7 +912,7 @@ mod tests {
         for payload in compact
             .iter()
             .map(|value| value.to_bytes().to_vec())
-            .chain([modulus, vec![0xff; 32]])
+            .chain([modulus, vec![0xff; 56]])
         {
             let mut encoded = vec![OP_PUSHINT_FULL];
             encoded.extend_from_slice(&payload);

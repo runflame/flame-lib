@@ -1,25 +1,26 @@
 //! How a value looks on the wire, in one place.
 //!
-//! A 32-byte value is a 64-character lowercase hex string; a byte blob is
+//! A fixed-size value (a 32-byte id, a 56-byte point) is lowercase hex; a byte blob is
 //! standard base64. Both encodings are serde `with` modules, so the same code
 //! serves a newtype's inner field and a plain struct field. `flamed` writes
 //! `genesis.json` through these very modules, which is what keeps a predicate
 //! copied between that file and an RPC reply byte for byte the same.
 
-/// `[u8; 32]` as a 64-character lowercase hex string.
-pub mod hex32 {
+/// `[u8; N]` as a lowercase hex string of `2 * N` characters: 32-byte ids and
+/// hashes, 56-byte points.
+pub mod hex {
     use serde::{Deserialize, Deserializer, Serializer};
 
-    /// Writes 32 bytes as lowercase hex.
-    pub fn serialize<S>(value: &[u8; 32], serializer: S) -> Result<S::Ok, S::Error>
+    /// Writes the bytes as lowercase hex.
+    pub fn serialize<S, const N: usize>(value: &[u8; N], serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
         serializer.serialize_str(&::hex::encode(value))
     }
 
-    /// Reads 32 bytes from a 64-character hex string.
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<[u8; 32], D::Error>
+    /// Reads exactly `N` bytes from a hex string.
+    pub fn deserialize<'de, D, const N: usize>(deserializer: D) -> Result<[u8; N], D::Error>
     where
         D: Deserializer<'de>,
     {
@@ -30,7 +31,10 @@ pub mod hex32 {
         let bytes = ::hex::decode(&text)
             .map_err(|error| serde::de::Error::custom(format_args!("invalid hex: {error}")))?;
         bytes.try_into().map_err(|bytes: Vec<u8>| {
-            serde::de::Error::invalid_length(bytes.len(), &"32 bytes, as 64 hex characters")
+            serde::de::Error::invalid_length(
+                bytes.len(),
+                &format!("{N} bytes, as {} hex characters", 2 * N).as_str(),
+            )
         })
     }
 }
@@ -62,16 +66,16 @@ pub mod base64 {
     }
 }
 
-/// Stamps out a 32-byte id newtype that rides the wire as lowercase hex.
+/// Stamps out fixed-size newtypes that ride the wire as lowercase hex.
 ///
-/// `#[serde(transparent)]` alone would emit a JSON array of 32 numbers; with
+/// `#[serde(transparent)]` alone would emit a JSON array of numbers; with
 /// the field's `with` module it emits the bare string. The module is named by
 /// an absolute path rather than `$crate`, because `$crate` is not substituted
 /// inside a string literal — which is why these macros stay crate-private.
-macro_rules! hex32_newtype {
+macro_rules! hex_newtype {
     ($(
         $(#[$attr:meta])*
-        $name:ident;
+        $name:ident: $len:literal;
     )*) => {$(
         $(#[$attr])*
         #[derive(
@@ -79,15 +83,15 @@ macro_rules! hex32_newtype {
             ::serde::Serialize, ::serde::Deserialize,
         )]
         #[serde(transparent)]
-        pub struct $name(#[serde(with = "crate::codec::hex32")] pub [u8; 32]);
+        pub struct $name(#[serde(with = "crate::codec::hex")] pub [u8; $len]);
 
-        impl ::core::convert::From<[u8; 32]> for $name {
-            fn from(bytes: [u8; 32]) -> Self {
+        impl ::core::convert::From<[u8; $len]> for $name {
+            fn from(bytes: [u8; $len]) -> Self {
                 $name(bytes)
             }
         }
 
-        impl ::core::convert::From<$name> for [u8; 32] {
+        impl ::core::convert::From<$name> for [u8; $len] {
             fn from(value: $name) -> Self {
                 value.0
             }
@@ -133,4 +137,4 @@ macro_rules! base64_newtype {
 }
 
 pub(crate) use base64_newtype;
-pub(crate) use hex32_newtype;
+pub(crate) use hex_newtype;

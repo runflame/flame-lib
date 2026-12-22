@@ -658,11 +658,11 @@ impl Session {
     /// top of the first page.
     pub async fn history(&self, older: Option<String>, limit: u32) -> Result<HistoryPage, Error> {
         let watched = self.watched()?;
-        let paths: HashMap<[u8; 32], KeyPath> = watched
+        let paths: HashMap<[u8; flamevm::POINT_LEN], KeyPath> = watched
             .iter()
             .map(|a| {
-                let predicate =
-                    <[u8; 32]>::try_from(a.predicate.as_slice()).expect("a predicate is 32 bytes");
+                let predicate = <[u8; flamevm::POINT_LEN]>::try_from(a.predicate.as_slice())
+                    .expect("a predicate is 56 bytes");
                 (predicate, a.path)
             })
             .collect();
@@ -693,7 +693,7 @@ impl Session {
     fn history_item(
         &self,
         entry: HistoryEntry,
-        paths: &HashMap<[u8; 32], KeyPath>,
+        paths: &HashMap<[u8; flamevm::POINT_LEN], KeyPath>,
         pending: bool,
     ) -> Result<HistoryItem, Error> {
         let mut deltas: BTreeMap<(bool, Flavor), i128> = BTreeMap::new();
@@ -748,7 +748,7 @@ impl Session {
     fn read_history(
         &self,
         contract: &HistoryContract,
-        paths: &HashMap<[u8; 32], KeyPath>,
+        paths: &HashMap<[u8; flamevm::POINT_LEN], KeyPath>,
     ) -> Result<CoinValue, Error> {
         let Some(&path) = paths.get(&contract.predicate.0) else {
             return Ok(CoinValue::Unreadable {

@@ -26,6 +26,7 @@ readerwriter = { path = "../readerwriter" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+redb = "5"
 thiserror = "2"
 # `net` is named explicitly. `jsonrpsee-server` enables it anyway, so the
 # build would work without it today, but the IO driver this crate's own
@@ -42,7 +43,7 @@ zeroize = { version = "1", optional = true }
 # the normal build, so nothing downstream gets a genesis constructor through
 # feature unification.
 [dev-dependencies]
-curve25519-dalek = { version = "4", features = ["serde", "legacy_compatibility", "rand_core"] }
+decaf448 = { workspace = true }
 flamechain = { path = "../flamechain", features = ["devnet"] }
 flamepayments = { path = "../flamepayments" }
 rand = "0.8"

@@ -38,12 +38,12 @@ async fn query_actor_is_bounded_pinned_and_returns_only_data() {
     let child = Cell::new(vec![42; 256], vec![]).unwrap();
     let graph = Cell::new(vec![17], vec![child.into()]).unwrap();
     let records = Dict::from_values(vec![
-        Value::Point(flamevm::Point::from_bytes([7; 32])),
+        Value::Point(flamevm::Point::from_bytes([7; 56])),
         Value::Dict(Dict::from_values(vec![Value::Cell(graph.clone().into())])),
     ]);
     let values = [
         Value::Scalar(flamevm::Scalar::from(42u64)),
-        Value::Point(flamevm::Point::from_bytes([7; 32])),
+        Value::Point(flamevm::Point::from_bytes([7; 56])),
         Value::Cell(graph.into()),
         Value::Dict(Dict::new()),
         Value::Dict(records),
@@ -202,7 +202,7 @@ fn query_actor_rejects_invalid_and_expanding_dict_envelopes() {
     use flamevm::{CellBuilder, CellError, Scalar, Trie};
 
     fn dict_cell(values: &[Cell], flags: u8) -> Cell {
-        let mut trie = Trie::new(32).unwrap();
+        let mut trie = Trie::new(56).unwrap();
         for (index, value) in values.iter().enumerate() {
             let mut key = Scalar::from(index as u64).to_bytes();
             key.reverse();
@@ -239,13 +239,17 @@ fn query_actor_rejects_invalid_and_expanding_dict_envelopes() {
     let forged = dict_cell(&[dict_cell(&[token], 7)], 7);
     assert!(matches!(
         node.query_actor(actor, envelope(forged), MAX_QUERY_GAS, None),
-        Err(crate::node::NodeError::QueryDecode(CellError::InvalidFormat))
+        Err(crate::node::NodeError::QueryDecode(
+            CellError::InvalidFormat
+        ))
     ));
 
     // Older headers still decode, but absent copyability is never inferred.
     assert!(matches!(
         node.query_actor(actor, envelope(dict_cell(&[], 3)), MAX_QUERY_GAS, None),
-        Err(crate::node::NodeError::Query(flamevm::VMError::NonDataInQuery))
+        Err(crate::node::NodeError::Query(
+            flamevm::VMError::NonDataInQuery
+        ))
     ));
 
     let root = Arc::new(dict_cell(&[], 7));
@@ -254,7 +258,9 @@ fn query_actor_rejects_invalid_and_expanding_dict_envelopes() {
     let missing = ValueEnvelope(CellEnvelope::new(root.id(), missing).unwrap().encode());
     assert!(matches!(
         node.query_actor(actor, missing, MAX_QUERY_GAS, None),
-        Err(crate::node::NodeError::QueryDecode(CellError::MissingCell(_)))
+        Err(crate::node::NodeError::QueryDecode(CellError::MissingCell(
+            _
+        )))
     ));
 
     let mut shared = Value::Scalar(Scalar::ZERO).to_cell().unwrap();
@@ -265,7 +271,9 @@ fn query_actor_rejects_invalid_and_expanding_dict_envelopes() {
     assert!(shared.0.len() < MAX_QUERY_BYTES);
     assert!(matches!(
         node.query_actor(actor, shared, MAX_QUERY_GAS, None),
-        Err(crate::node::NodeError::QueryDecode(CellError::ResourceExhausted))
+        Err(crate::node::NodeError::QueryDecode(
+            CellError::ResourceExhausted
+        ))
     ));
     assert_eq!(node.actor(actor).unwrap(), before);
 }

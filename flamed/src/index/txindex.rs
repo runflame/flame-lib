@@ -1,13 +1,20 @@
-//! Transactions by id.
-
-use std::collections::BTreeMap;
-use std::ops::Bound::{Excluded, Unbounded};
+//! Transactions by id, and blocks by height.
 
 use flamechain::BlockHash;
 use flamed_rpc::{BlockSummary, BlocksResult, TransactionSummary, TransactionsResult};
 use flamevm::TxID;
 
-use crate::cold::Cold;
+use super::{Blob, Decoder, Encoder};
+use crate::db::{DbError, Read, Table, Write};
+
+/// Each confirmed transaction, by id: its [`TxRecord`] after its place at its height.
+const TXS: Table = Table("txs");
+/// The confirmed transactions in chain order: `height ‖ n` to the txid, `n` its place among the height's.
+const TX_ORDER: Table = Table("tx_order");
+/// Each block's [`BlockSummary`], by height.
+const BLOCKS: Table = Table("blocks");
+/// Each block's height, by its id.
+const HEIGHTS: Table = Table("heights");
 
 /// Where a transaction landed, and what it did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,125 +23,262 @@ pub struct TxRecord {
     pub height: u64,
     /// That block's hash.
     pub block: BlockHash,
-    /// Its effect log, as a `CellEnvelope`, in `cold.bin`.
-    pub log: Cold,
+    /// That block's time, in Unix seconds, as its header bears it.
+    pub time: Option<u64>,
+    /// Its effect log, as a `CellEnvelope`.
+    pub log: Blob,
     /// Public execution summary.
     pub summary: TransactionSummary,
-    /// When this node first admitted it to its mempool, in Unix seconds.
-    /// `None` after a replay: the mempool is not durable, and neither is
-    /// this.
+    /// When this node first admitted it to its mempool, in Unix seconds. `None` for one this node never had pending.
     pub received_at: Option<u64>,
 }
 
-/// Confirmed transactions, by id.
-#[derive(Debug, Default)]
-pub struct TxIndex {
-    // Keyed on the raw bytes: `TxID` is `Eq` but not `Ord`, the same reason
-    // upstream's own mempool keeps a `BTreeSet<[u8; 32]>`.
-    txs: BTreeMap<[u8; 32], TxRecord>,
-    by_height: BTreeMap<u64, Vec<TxID>>,
-    blocks: BTreeMap<u64, BlockSummary>,
+fn malformed(what: &str) -> DbError {
+    DbError::malformed(what)
 }
 
-impl TxIndex {
-    /// An empty index.
-    pub fn new() -> Self {
-        Self::default()
-    }
+/// A record's bytes: its place at its height first.
+fn record_bytes(n: u32, record: &TxRecord) -> Result<Vec<u8>, DbError> {
+    let summary = serde_json::to_vec(&record.summary)
+        .map_err(|_| malformed("transaction summary, which would not encode"))?;
+    Ok(Encoder::default()
+        .u32(n)
+        .u64(record.height)
+        .bytes32(record.block.as_bytes())
+        .option(record.time, Encoder::u64)
+        .bytes32(&record.log.0)
+        .option(record.received_at, Encoder::u64)
+        .sized(&summary)
+        .done())
+}
 
-    /// Records one confirmed transaction.
-    pub fn insert(&mut self, txid: TxID, record: TxRecord) {
-        self.by_height.entry(record.height).or_default().push(txid);
-        self.txs.insert(txid.0, record);
-    }
+fn record_from_bytes(bytes: &[u8]) -> Result<(u32, TxRecord), DbError> {
+    let mut d = Decoder(bytes);
+    let parts = (|| {
+        Some((
+            d.u32()?,
+            d.u64()?,
+            d.bytes32()?,
+            d.option(Decoder::u64)?,
+            d.bytes32()?,
+            d.option(Decoder::u64)?,
+            d.sized()?,
+        ))
+    })();
+    let (n, height, block, time, log, received_at, summary) = parts
+        .filter(|_| d.0.is_empty())
+        .ok_or_else(|| malformed("transaction record"))?;
+    let summary = serde_json::from_slice(summary).map_err(|_| malformed("transaction summary"))?;
+    Ok((
+        n,
+        TxRecord {
+            height,
+            block: BlockHash::new(block),
+            time,
+            log: Blob(log),
+            summary,
+            received_at,
+        },
+    ))
+}
 
-    /// Records when a confirmed transaction was first admitted. A txid that
-    /// has not confirmed is ignored.
-    pub fn set_received(&mut self, txid: &TxID, time: u64) {
-        if let Some(record) = self.txs.get_mut(&txid.0) {
-            record.received_at = Some(time);
+fn with_place(read: &impl Read, txid: &TxID) -> Result<Option<(u32, TxRecord)>, DbError> {
+    read.get(TXS, &txid.0)?
+        .map(|bytes| record_from_bytes(&bytes))
+        .transpose()
+}
+
+fn order_key(height: u64, n: u32) -> Vec<u8> {
+    Encoder::default().u64(height).u32(n).done()
+}
+
+fn txid_of(value: &[u8]) -> Result<TxID, DbError> {
+    <[u8; 32]>::try_from(value)
+        .map(TxID)
+        .map_err(|_| malformed("txid"))
+}
+
+/// Records one confirmed transaction, `n` its place among its block's executions.
+///
+/// # Errors
+///
+/// If the database fails.
+pub fn insert(
+    write: &mut impl Write,
+    txid: TxID,
+    n: u32,
+    record: &TxRecord,
+) -> Result<(), DbError> {
+    write.put(TX_ORDER, &order_key(record.height, n), &txid.0)?;
+    write.put(TXS, &txid.0, &record_bytes(n, record)?)
+}
+
+/// Records when a confirmed transaction was first admitted. A txid that has not confirmed is ignored.
+///
+/// # Errors
+///
+/// If the database fails.
+pub fn set_received(write: &mut impl Write, txid: &TxID, time: u64) -> Result<(), DbError> {
+    if let Some((n, mut record)) = with_place(write, txid)? {
+        record.received_at = Some(time);
+        write.put(TXS, &txid.0, &record_bytes(n, &record)?)?;
+    }
+    Ok(())
+}
+
+/// What the node knows about one transaction.
+///
+/// # Errors
+///
+/// If the database fails.
+pub fn get(read: &impl Read, txid: &TxID) -> Result<Option<TxRecord>, DbError> {
+    Ok(with_place(read, txid)?.map(|(_, record)| record))
+}
+
+/// Every transaction confirmed at one height, in block order.
+///
+/// # Errors
+///
+/// If the database fails.
+pub fn at_height(read: &impl Read, height: u64) -> Result<Vec<TxID>, DbError> {
+    let mut ids = Vec::new();
+    let mut failed = None;
+    read.scan(TX_ORDER, &height.to_be_bytes(), &mut |_, value| {
+        match txid_of(value) {
+            Ok(id) => ids.push(id),
+            Err(error) => failed = Some(error),
         }
-    }
+        failed.is_none()
+    })?;
+    failed.map_or(Ok(ids), Err)
+}
 
-    /// What the node knows about one transaction.
-    pub fn get(&self, txid: &TxID) -> Option<&TxRecord> {
-        self.txs.get(&txid.0)
-    }
+/// Records a block's summary, once the block is accepted.
+///
+/// # Errors
+///
+/// If the database fails.
+pub fn insert_block(write: &mut impl Write, block: &BlockSummary) -> Result<(), DbError> {
+    let height = block.header.height.to_be_bytes();
+    let bytes = serde_json::to_vec(block)
+        .map_err(|_| malformed("block summary, which would not encode"))?;
+    write.put(HEIGHTS, &block.id.0, &height)?;
+    write.put(BLOCKS, &height, &bytes)
+}
 
-    /// Every transaction confirmed at one height, in block order.
-    pub fn at_height(&self, height: u64) -> &[TxID] {
-        self.by_height
-            .get(&height)
-            .map(Vec::as_slice)
-            .unwrap_or_default()
-    }
-
-    /// How many transactions have confirmed.
-    pub fn len(&self) -> usize {
-        self.txs.len()
-    }
-
-    /// Whether any have.
-    pub fn is_empty(&self) -> bool {
-        self.txs.is_empty()
-    }
-
-    /// Adds a header after the block has been accepted.
-    pub fn insert_block(&mut self, block: BlockSummary) {
-        self.blocks.insert(block.header.height, block);
-    }
-
-    /// Header at an exact height.
-    pub fn block(&self, height: u64) -> Option<&BlockSummary> {
-        self.blocks.get(&height)
-    }
-
-    /// A page of blocks, newest first and strictly below `before`.
-    pub fn blocks(&self, before: Option<u64>, limit: usize) -> BlocksResult {
-        let mut blocks = self
-            .blocks
-            .range((Unbounded, before.map_or(Unbounded, Excluded)))
-            .rev();
-        let page = blocks
-            .by_ref()
-            .take(limit)
-            .map(|(_, block)| block.clone())
-            .collect();
-
-        BlocksResult {
-            blocks: page,
-            has_more: blocks.next().is_some(),
-        }
-    }
-
-    /// A page of executions, newest first.
-    /// Returns `None` if the cursor does not name a confirmed execution.
-    pub fn transactions(&self, before: Option<TxID>, limit: usize) -> Option<TransactionsResult> {
-        let height = match before {
-            Some(id) => self.get(&id)?.height,
-            None => u64::MAX,
-        };
-
-        let mut ids = self
-            .by_height
-            .range(..=height)
-            .rev()
-            .flat_map(|(_, ids)| ids.iter().rev())
-            .skip_while(|id| before.is_some_and(|cursor| **id != cursor));
-
-        if before.is_some() {
-            ids.next();
-        }
-
-        let transactions = ids
-            .by_ref()
-            .take(limit)
-            .map(|id| self.txs[&id.0].summary.clone())
-            .collect();
-
-        Some(TransactionsResult {
-            transactions,
-            has_more: ids.next().is_some(),
+/// The height of the block with this hash, genesis included.
+///
+/// # Errors
+///
+/// If the database fails.
+pub fn height_of(read: &impl Read, hash: &[u8; 32]) -> Result<Option<u64>, DbError> {
+    read.get(HEIGHTS, hash)?
+        .map(|bytes| {
+            <[u8; 8]>::try_from(bytes.as_slice())
+                .map(u64::from_be_bytes)
+                .map_err(|_| malformed("height"))
         })
+        .transpose()
+}
+
+fn summary_from_bytes(bytes: &[u8]) -> Result<BlockSummary, DbError> {
+    serde_json::from_slice(bytes).map_err(|_| malformed("block summary"))
+}
+
+/// The summary of the block at a height.
+///
+/// # Errors
+///
+/// If the database fails.
+pub fn block(read: &impl Read, height: u64) -> Result<Option<BlockSummary>, DbError> {
+    read.get(BLOCKS, &height.to_be_bytes())?
+        .map(|bytes| summary_from_bytes(&bytes))
+        .transpose()
+}
+
+/// A page of blocks, newest first and strictly below `before`.
+///
+/// # Errors
+///
+/// If the database fails.
+pub fn blocks(
+    read: &impl Read,
+    before: Option<u64>,
+    limit: usize,
+) -> Result<BlocksResult, DbError> {
+    let mut page = Vec::new();
+    let mut has_more = false;
+    let mut failed = None;
+    let before = before.map(u64::to_be_bytes);
+    read.scan_back(
+        BLOCKS,
+        &[],
+        before.as_ref().map(|b| &b[..]),
+        &mut |_, value| {
+            if page.len() == limit {
+                has_more = true;
+                return false;
+            }
+            match summary_from_bytes(value) {
+                Ok(summary) => page.push(summary),
+                Err(error) => failed = Some(error),
+            }
+            failed.is_none()
+        },
+    )?;
+    failed.map_or(
+        Ok(BlocksResult {
+            blocks: page,
+            has_more,
+        }),
+        Err,
+    )
+}
+
+/// A page of executions, newest first, below `before`. `None` if the cursor does not name a confirmed execution.
+///
+/// # Errors
+///
+/// If the database fails.
+pub fn transactions(
+    read: &impl Read,
+    before: Option<TxID>,
+    limit: usize,
+) -> Result<Option<TransactionsResult>, DbError> {
+    let bound = match before {
+        Some(id) => match with_place(read, &id)? {
+            Some((n, record)) => Some(order_key(record.height, n)),
+            None => return Ok(None),
+        },
+        None => None,
+    };
+    let mut ids = Vec::new();
+    let mut has_more = false;
+    let mut failed = None;
+    read.scan_back(TX_ORDER, &[], bound.as_deref(), &mut |_, value| {
+        if ids.len() == limit {
+            has_more = true;
+            return false;
+        }
+        match txid_of(value) {
+            Ok(id) => ids.push(id),
+            Err(error) => failed = Some(error),
+        }
+        failed.is_none()
+    })?;
+    if let Some(error) = failed {
+        return Err(error);
     }
+    let transactions = ids
+        .iter()
+        .map(|id| {
+            get(read, id)?
+                .map(|record| record.summary)
+                .ok_or_else(|| malformed("transaction order, naming one with no record"))
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(Some(TransactionsResult {
+        transactions,
+        has_more,
+    }))
 }

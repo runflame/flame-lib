@@ -1,0 +1,24 @@
+[package]
+name = "deflagation-ranker"
+version = "0.1.0"
+edition = "2024"
+description = "Ranks the peers of a deflagation node by a strategy: whom to dial on, whom to drop"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+[features]
+default = []
+## Reads a strategy with serde.
+serde = ["dep:serde"]
+
+[dependencies]
+deflagation = { path = ".." }
+libm = "0.2.16"
+serde = { version = "1", default-features = false, features = ["derive", "alloc"], optional = true }

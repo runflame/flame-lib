@@ -30,9 +30,16 @@ fn compiler_output_builds_and_roundtrips() {
     let scratch = Scratch(path);
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     // A separate target avoids the lock held by the outer Cargo test process.
-    // This tiny fixture depends only on the local cells crate and its dependencies.
+    // This tiny fixture depends only on the local cells crate and its dependencies,
+    // and on decaf448 for the point example, as the workspace pins it: the build is
+    // offline, so it can use only what the workspace has already fetched.
+    let workspace = fs::read_to_string(manifest.join("../Cargo.toml")).unwrap();
+    let decaf448 = workspace
+        .lines()
+        .find(|line| line.starts_with("decaf448 = "))
+        .expect("the workspace pins decaf448");
     fs::write(scratch.0.join("Cargo.toml"), format!(
-        "[package]\nname = \"ctl-generated-check\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\ncells = {{ path = {:?} }}\ncurve25519-dalek = \"4\"\n[[bin]]\nname = \"check\"\npath = \"main.rs\"\n",
+        "[package]\nname = \"ctl-generated-check\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\ncells = {{ path = {:?} }}\n{decaf448}\n[[bin]]\nname = \"check\"\npath = \"main.rs\"\n",
         manifest.to_str().unwrap()
     )).unwrap();
 
@@ -66,7 +73,7 @@ fn compiler_output_builds_and_roundtrips() {
     assert!(!generated.contains("__ctl_"));
     assert!(!generated.contains("::core::"));
     assert!(!generated.contains("::std::vec::"));
-    assert!(generated.contains("pub struct Point(pub [u8; 32])"));
+    assert!(generated.contains("pub struct Point(pub [u8; 56])"));
     assert!(generated.contains("impl CellDecode for Point"));
     let cli_path = scratch.0.join("test.ctl");
     fs::write(&cli_path, &source).unwrap();
@@ -124,16 +131,16 @@ fn compiler_output_builds_and_roundtrips() {
 const ROUNDTRIP: &str = r#"
 use cells::{Cell, CellBuilder, CellSlice, CellEncode, CellDecode, CellError, CellRef, CellIndex};
 use cells::ctl::Ref;
-use curve25519_dalek::ristretto::{CompressedRistretto, RistrettoPoint};
+use decaf448::{CompressedDecaf, DecafPoint};
 
 #[derive(Clone, Debug)]
-pub struct Point(RistrettoPoint);
+pub struct Point(DecafPoint);
 
 impl TryFrom<types::Point> for Point {
     type Error = CellError;
 
     fn try_from(x: types::Point) -> Result<Self, CellError> {
-        Ok(Self(CompressedRistretto(x.0).decompress().ok_or(CellError::InvalidFormat)?))
+        Ok(Self(CompressedDecaf(x.0).decompress().ok_or(CellError::InvalidFormat)?))
     }
 }
 
@@ -284,7 +291,7 @@ fn main() -> ::core::result::Result<(), CellError> {
     assert_eq!(decoded.child.load(&mut ())?.0, 8);
     assert_eq!((decoded.a, decoded.b, decoded.x, decoded.y, decoded.z), (1,2,3,4,5));
 
-    let point = Point(curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT);
+    let point = Point(decaf448::constants::DECAF_BASEPOINT_POINT);
     let key = Key { point: point.clone() };
     let cell = key.to_cell()?;
     assert_eq!(cell.payload(), point.0.compress().as_bytes());
@@ -297,19 +304,19 @@ fn main() -> ::core::result::Result<(), CellError> {
     assert_eq!(decoded.commitment.load(&mut ())?.0, point.0);
     let invalid_items = types::Points {
         count:1,
-        items:vec![types::Point([0xff;32])],
+        items:vec![types::Point([0xff;56])],
         commitment:Ref::from_value(&point.to_wire())?,
     }.to_cell()?;
     assert_eq!(Points::from_cell(&invalid_items, &mut ()).unwrap_err(), CellError::InvalidFormat);
-    let invalid = Cell::new(vec![0xff;32], vec![])?;
-    // The wire parser accepts any 32 bytes; domain construction validates them.
+    let invalid = Cell::new(vec![0xff;56], vec![])?;
+    // The wire parser accepts any 56 bytes; domain construction validates them.
     let raw = types::Key::from_cell(&invalid, &mut ())?;
-    assert_eq!(raw.point.0, [0xff;32]);
+    assert_eq!(raw.point.0, [0xff;56]);
     assert_eq!(Key::try_from(raw).unwrap_err(), CellError::InvalidFormat);
     assert_eq!(Key::from_cell(&invalid, &mut ()).unwrap_err(), CellError::InvalidFormat);
     let mut slice = CellSlice::new(&invalid);
     assert_eq!(Key::decode(&mut slice, &mut ()).unwrap_err(), CellError::InvalidFormat);
-    assert_eq!(slice.remaining_bytes(), 32);
+    assert_eq!(slice.remaining_bytes(), 56);
     let lazy = Points { items:vec![], commitment:Ref::from_reference(invalid.into()) };
     let decoded = Points::from_cell(&lazy.to_cell()?, &mut ())?;
     assert_eq!(decoded.commitment.load(&mut ()).unwrap_err(), CellError::InvalidFormat);

@@ -24,7 +24,7 @@ struct Fixture {
     node: SharedNode,
     genesis_id: [u8; 32],
     b_id: [u8; 32],
-    b_predicate: [u8; 32],
+    b_predicate: [u8; 56],
     /// A transaction carrying a proof that block 2 invalidated.
     stale: Vec<u8>,
     /// The generator every transfer so far drew from, handed on so the
@@ -278,7 +278,7 @@ async fn every_method_over_http() {
     assert_eq!(
         code_of(
             client
-                .scan(vec![PredicatePoint([0; 32]); MAX_SCAN_PREDICATES + 1], 0)
+                .scan(vec![PredicatePoint([0; 56]); MAX_SCAN_PREDICATES + 1], 0)
                 .await
                 .unwrap_err()
         ),

@@ -290,7 +290,7 @@ fn init_reuses_upgraded_code_but_cannot_reset_a_frozen_actor() {
         .verify()
         .drop_()
         .push_int(0u64)
-        .push_literal(CellValue::from_bytes(vec![0; 32]).unwrap())
+        .push_literal(CellValue::from_bytes(vec![0; 56]).unwrap())
         .push_int(10_000u64)
         .push_cell(target.to_cell().unwrap())
         .send()
@@ -572,7 +572,7 @@ fn asynchronous_addresses_carry_witnesses_owned_by_the_sender() {
         };
         let sender = ActorID::from([0x87; 32]);
         let program = ScriptBuilder::new()
-            .push_literal(CellValue::from_bytes(vec![0; 32]).unwrap())
+            .push_literal(CellValue::from_bytes(vec![0; 56]).unwrap())
             .push_int(100_000u64)
             .push_cell(target.to_cell().unwrap())
             .send()

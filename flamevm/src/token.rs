@@ -1,6 +1,6 @@
 //! Token, ClearToken, WideToken — linear asset value types.
 
-use curve25519_dalek::scalar::Scalar as DalekScalar;
+use decaf448::scalar::Scalar as DalekScalar;
 use merlin::Transcript;
 
 use crate::actor::ActorID;
@@ -18,7 +18,7 @@ pub const FLAME_FLAVOR: Scalar = Scalar::ONE;
 /// The two halves are independent [`Commitment`]s, each of which may
 /// be [`Commitment::Open`] (carrying the prover's witness — value and
 /// blinding factor) or [`Commitment::Closed`] (only the compressed
-/// Ristretto point). The encrypted [`Token`] is a **bearer** value:
+/// decaf448 point). The encrypted [`Token`] is a **bearer** value:
 /// once on the stack, it can only leave through `output` (sealed into
 /// a contract), `retire`, or `mix`/`decrypt`.
 ///
@@ -230,7 +230,7 @@ pub fn flavor_from_actor(actor: &ActorID, tag: &[u8]) -> Scalar {
     // `ActorID::to_hash` docstring).
     t.append_message(b"actor", &actor.to_hash());
     t.append_message(b"tag", tag);
-    let mut buf = [0u8; 64];
+    let mut buf = [0u8; 112];
     t.challenge_bytes(b"flavor", &mut buf);
     Scalar::from(DalekScalar::from_bytes_mod_order_wide(&buf))
 }
@@ -245,7 +245,7 @@ pub fn flavor_from_predicate(predicate: &Predicate, tag: &[u8]) -> Scalar {
     let point_bytes = predicate.to_point().to_bytes();
     t.append_message(b"predicate", &point_bytes);
     t.append_message(b"tag", tag);
-    let mut buf = [0u8; 64];
+    let mut buf = [0u8; 112];
     t.challenge_bytes(b"flavor", &mut buf);
     Scalar::from(DalekScalar::from_bytes_mod_order_wide(&buf))
 }

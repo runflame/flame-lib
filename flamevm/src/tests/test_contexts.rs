@@ -375,7 +375,7 @@ fn issuepub_is_available_in_actorcall() {
 fn send_is_available_everywhere_but_contractopen_never_delegates_its_caller() {
     let script = ScriptBuilder::new()
         .push_int(0u64)
-        .push_literal(CellValue::from_bytes(vec![0; 32]).unwrap())
+        .push_literal(CellValue::from_bytes(vec![0; 56]).unwrap())
         .push_int(0u64)
         .push_literal(actor_address(&ActorID::from([0x77; 32])))
         .send()

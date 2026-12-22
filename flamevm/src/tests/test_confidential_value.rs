@@ -196,8 +196,8 @@ fn encrypted_borrow_produces_widetoken_and_token_pair() {
     let pc_gens = PedersenGens::default();
     let qty_int = Scalar::from(42u64);
     let flv_int = Scalar::from(7u64);
-    let qty_blind = curve25519_dalek::scalar::Scalar::from(11u64);
-    let flv_blind = curve25519_dalek::scalar::Scalar::from(13u64);
+    let qty_blind = decaf448::scalar::Scalar::from(11u64);
+    let flv_blind = decaf448::scalar::Scalar::from(13u64);
     let qty_commit = Commitment::blinded_with_factor(qty_int, qty_blind);
     let flv_commit = Commitment::blinded_with_factor(flv_int, flv_blind);
     let program = ScriptBuilder::new()
@@ -241,8 +241,8 @@ fn mix_with_single_in_single_out_balances() {
     let pc_gens = PedersenGens::default();
     let qty_int = Scalar::from(10u64);
     let flv_int = Scalar::from(7u64);
-    let qty_blind = curve25519_dalek::scalar::Scalar::from(11u64);
-    let flv_blind = curve25519_dalek::scalar::Scalar::from(13u64);
+    let qty_blind = decaf448::scalar::Scalar::from(11u64);
+    let flv_blind = decaf448::scalar::Scalar::from(13u64);
     let qty_commit = Commitment::blinded_with_factor(qty_int, qty_blind);
     let flv_commit = Commitment::blinded_with_factor(flv_int, flv_blind);
     let token = Token::new(qty_commit.clone(), flv_commit.clone());

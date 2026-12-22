@@ -109,6 +109,56 @@ impl BlockStore {
         Ok(())
     }
 
+    /// Finds every archived block by the lengths in front of them, reading none: what [`Self::read`] and
+    /// [`Self::block`] need, for a node that does not replay the whole archive.
+    pub fn index(&mut self) -> Result<(), StoreError> {
+        let length = self.file.seek(SeekFrom::End(0))?;
+        self.offsets.clear();
+        let mut offset = 0u64;
+        while offset < length {
+            let mut prefix = [0u8; 8];
+            self.read_exact_at(&mut prefix, offset)?;
+            let end = offset
+                .checked_add(8)
+                .and_then(|start| start.checked_add(u64::from_le_bytes(prefix)))
+                .ok_or(StoreError::Truncated { offset })?;
+            if end > length {
+                return Err(StoreError::Truncated { offset });
+            }
+            self.offsets.push(offset);
+            offset = end;
+        }
+        self.file.seek(SeekFrom::End(0))?;
+        Ok(())
+    }
+
+    /// Archived block `index`, counted from 0, decoded under `params` as [`Self::replay_each`] decodes it.
+    pub fn block(&mut self, index: usize, params: ChainParams) -> Result<Block, StoreError> {
+        let offset = *self
+            .offsets
+            .get(index)
+            .ok_or(StoreError::Truncated { offset: 0 })?;
+        let bytes = self.read(index)?.ok_or(StoreError::Truncated { offset })?;
+        Block::from_bytes_bounded(&bytes, params)
+            .map_err(|source| StoreError::Decode { offset, source })
+    }
+
+    /// The bytes of archived block `index`, counted from 0, as they were
+    /// appended; `None` past the end. Height `h` is index `h - 1`: genesis
+    /// is derived, never archived.
+    pub fn read(&mut self, index: usize) -> Result<Option<Vec<u8>>, StoreError> {
+        let Some(&offset) = self.offsets.get(index) else {
+            return Ok(None);
+        };
+        let mut prefix = [0u8; 8];
+        self.read_exact_at(&mut prefix, offset)?;
+        let size = usize::try_from(u64::from_le_bytes(prefix))
+            .map_err(|_| StoreError::Truncated { offset })?;
+        let mut bytes = vec![0u8; size];
+        self.read_exact_at(&mut bytes, offset + 8)?;
+        Ok(Some(bytes))
+    }
+
     /// How many blocks are archived.
     pub fn len(&self) -> usize {
         self.offsets.len()

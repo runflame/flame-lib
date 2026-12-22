@@ -124,14 +124,15 @@ async fn run(config: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
         println!(
             "flamed: height {} with {} unspent contract(s), {} block(s) archived",
             opened.tip().height,
-            opened.utxo_count(),
+            opened.utxo_count()?,
             opened.block_count()
         );
     }
 
     // Installed only now, so a signal during `Node::open` still ends the
-    // process on the spot: replay only reads, and an operator who stops a
-    // long one should not have to wait it out.
+    // process on the spot: a block is written to the database whole or not
+    // at all, and an operator who stops a long replay should not have to
+    // wait it out.
     let mut signals = Termination::install()?;
 
     let (addr, handle) = flamed::rpc::serve(Arc::clone(&node), cfg.rpc_bind).await?;

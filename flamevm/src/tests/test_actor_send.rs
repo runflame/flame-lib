@@ -5,7 +5,7 @@ use crate::tx::{TxEntry, TxID};
 use crate::{ActorID, Scalar};
 use cells::CellEncode;
 
-fn send_script(target: &ActorID, refund: [u8; 32], selector: u64, gas: u64) -> Vec<u8> {
+fn send_script(target: &ActorID, refund: [u8; 56], selector: u64, gas: u64) -> Vec<u8> {
     ScriptBuilder::new()
         .push_int(selector)
         .push_literal(CellValue::from_bytes(refund.to_vec()).unwrap())
@@ -27,7 +27,7 @@ fn sends(log: &[TxEntry]) -> Vec<&Message> {
 #[test]
 fn send_commits_message_fields() {
     let target = ActorID::from([0xbb; 32]);
-    let refund = [0x77; 32];
+    let refund = [0x77; 56];
     let mut reg = MemRegistry::new();
     let sender = deploy_actor(
         &mut reg,
@@ -55,8 +55,8 @@ fn send_commits_message_fields() {
 #[test]
 fn sequential_sends_get_distinct_anchors_and_ids() {
     let target = ActorID::from([0xcc; 32]);
-    let mut code = send_script(&target, [0; 32], 0, 1);
-    code.extend(send_script(&target, [0; 32], 0, 1));
+    let mut code = send_script(&target, [0; 56], 0, 1);
+    code.extend(send_script(&target, [0; 56], 0, 1));
     code.extend(ScriptBuilder::new().drop_().to_bytecode());
     let mut reg = MemRegistry::new();
     let actor = deploy_actor(&mut reg, code);
@@ -75,14 +75,14 @@ fn send_payload_changes_transaction_id() {
     let mut reg = MemRegistry::new();
     let first = deploy_actor(
         &mut reg,
-        ScriptBuilder::parse(&send_script(&target, [0; 32], 7, 1))
+        ScriptBuilder::parse(&send_script(&target, [0; 56], 7, 1))
             .unwrap()
             .drop_()
             .to_bytecode(),
     );
     let second = deploy_actor(
         &mut reg,
-        ScriptBuilder::parse(&send_script(&target, [0; 32], 9, 1))
+        ScriptBuilder::parse(&send_script(&target, [0; 56], 9, 1))
             .unwrap()
             .drop_()
             .to_bytecode(),
@@ -101,12 +101,12 @@ fn send_payload_changes_transaction_id() {
 fn send_rejects_malformed_addresses() {
     for (refund, target, malformed_refund) in [
         (vec![0; 16], [&[1][..], &[0; 32][..]].concat(), true),
-        (vec![0; 32], vec![0; 16], false),
-        (vec![0; 32], vec![0; 32], false),
-        (vec![0; 32], vec![1; 32], false),
-        (vec![0; 32], vec![2; 32], false),
+        (vec![0; 56], vec![0; 16], false),
+        (vec![0; 56], vec![0; 32], false),
+        (vec![0; 56], vec![1; 32], false),
+        (vec![0; 56], vec![2; 32], false),
         (
-            vec![0; 32],
+            vec![0; 56],
             ActorAddress::from(ActorID::from([0x53; 32]))
                 .to_envelope()
                 .unwrap()
@@ -145,7 +145,7 @@ fn send_rejects_nested_nonportable_payload() {
     outer.insert(Scalar::ZERO, Value::Dict(inner));
     vm.current_call.stack = vec![
         Value::Dict(outer),
-        witness_cell(CellValue::from_bytes(vec![0u8; 32]).unwrap()),
+        witness_cell(CellValue::from_bytes(vec![0u8; 56]).unwrap()),
         Value::Scalar(Scalar::ONE),
         witness_cell(actor_address(&ActorID::from([0; 32]))),
     ];
@@ -160,7 +160,7 @@ fn send_rejects_widetoken_payload() {
     let script = ScriptBuilder::new()
         .push_int(1u64)
         .fee()
-        .push_literal(CellValue::from_bytes(vec![0u8; 32]).unwrap())
+        .push_literal(CellValue::from_bytes(vec![0u8; 56]).unwrap())
         .push_int(1u64)
         .push_literal(actor_address(&ActorID::from([0; 32])))
         .send();
@@ -182,7 +182,7 @@ fn send_rejects_widetoken_payload() {
 #[test]
 fn external_send_has_no_caller() {
     let target = ActorID::from([0xdd; 32]);
-    let script = send_script(&target, [0; 32], 0, 1);
+    let script = send_script(&target, [0; 56], 0, 1);
     let mut vm = VM::new(
         dummy_header(),
         CallFrame::new(
@@ -205,7 +205,7 @@ fn send_preserves_constructor_code_for_first_delivery() {
     };
     let script = ScriptBuilder::new()
         .push_int(0u64)
-        .push_literal(CellValue::from_bytes(vec![0; 32]).unwrap())
+        .push_literal(CellValue::from_bytes(vec![0; 56]).unwrap())
         .push_int(0u64)
         .push_cell(target.to_cell().unwrap())
         .send();
@@ -222,7 +222,7 @@ fn send_debits_its_full_grant() {
     fn gas_used(grant: u64) -> u64 {
         let target = ActorID::from([0x61; 32]);
         let mut vm = vm_internal_with_actor(
-            send_script(&target, [0; 32], 0, grant),
+            send_script(&target, [0; 56], 0, grant),
             ActorID::from([0x60; 32]),
         );
         run_to_end(&mut vm).expect("send succeeds");
@@ -237,7 +237,7 @@ fn send_cannot_reserve_more_than_the_remaining_frame_gas() {
     let grant = 100;
     let target = ActorID::from([0x63; 32]);
     let mut vm = vm_internal_with_actor(
-        send_script(&target, [0; 32], 0, grant),
+        send_script(&target, [0; 56], 0, grant),
         ActorID::from([0x62; 32]),
     );
 
@@ -256,7 +256,7 @@ fn send_cannot_reserve_more_than_the_remaining_frame_gas() {
 fn internal_send_cannot_mint_a_larger_descendant_budget() {
     let target = ActorID::from([0x65; 32]);
     let mut reg = MemRegistry::new();
-    let sender = deploy_actor(&mut reg, send_script(&target, [0; 32], 0, 500));
+    let sender = deploy_actor(&mut reg, send_script(&target, [0; 56], 0, 500));
     let message = Message::new(
         sender,
         None,

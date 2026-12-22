@@ -17,7 +17,7 @@ remain outside the state machine:
 |-------------------|-------------------------------------------------------------------------------------------------------------|
 | `flamevm`         | Verify external scripts and execute actor messages under an explicit context.                               |
 | `flamechain`      | Apply deterministic Flame state transitions and make them reversible.                                       |
-| `btc-integration` | Observe and validate Bitcoin data, then supply authenticated core-block context and branch changes.         |
+| `flame-btc`       | Follow Bitcoin over P2P and validate it, then supply authenticated core-block context and branch changes.   |
 | consensus / node  | Choose the accepted branch, authenticate context, store blocks and undo, and call detach/attach operations. |
 
 The block header commits an opaque `core_block_hash`, while FlameVM receives the
@@ -38,6 +38,10 @@ At a selected tip the persistent state contains:
 
 - tip height and block identifier;
 - the Utreexo forest committing to every live contract;
+- an append-only Utreexo forest of the ids of the blocks below the tip: each
+  block adds its parent's. With it, a node that started from a snapshot can
+  check the header of an older block, and through it the transaction that
+  created a contract (see [Origins](#origins));
 - the actor registry: actor code, state, and leases;
 - the available actor-storage pool and a lease-expiry index derived from the
   committed per-actor leases; and
@@ -109,12 +113,33 @@ A block has a header and an ordered body of external transactions. Internal
 transactions are execution records derived by the state machine; they are not
 independently submitted or selected by a proposer.
 
+The header may carry `time`, Unix milliseconds as its minter tells it. Genesis
+and BFT's trivial closing blocks carry none. The only rule here is that a time
+is never before that of the last block below that carries one, past blank
+blocks; nothing executes on it yet. A snapshot carries that last time, as a
+blank snapshot block's header does not.
+
 Block/header layouts, sequence commitments and BlockHash are defined in
 [Blocks and Utreexo](encoding.md#blocks-and-utreexo); TxID, WitnessID and the
 execution witness hierarchy are defined in
 [Transactions and execution witnesses](encoding.md#transactions-and-execution-witnesses).
 Generic transport and typed snapshot wrappers follow
 [Cells](cells.md#root-last-graph-transport).
+
+### Origins
+
+What proves the transaction that created a contract, to one who trusts the tip
+(`flamechain::origin`):
+
+- the creating execution's log, holding the contract's `Output`. An internal
+  execution's TxID is its log's; an external transaction's body, its program
+  pruned a level above the body's own, opens its TxID and commits to the log;
+- the block's execution-record sequence, every cell off the path to this
+  execution's record pruned: under the header's effects root it gives the
+  execution's kind, TxID and place;
+- the block's header, and its id's proof in the forest of the blocks below.
+
+A contract of genesis has none: the genesis file names it.
 
 Validation binds the authenticated core-block context, ordered transaction
 witnesses, execution records and resulting contract and actor/storage states to
@@ -136,8 +161,8 @@ Utreexo golden vectors.
 Block application follows one shared validation path for normal extension and
 reorganization attachment:
 
-1. Check parent, height, version, context relation, static limits, and canonical
-   encodings that are already defined.
+1. Check parent, height, version, a time not before the last one below, context
+   relation, static limits, and canonical encodings that are already defined.
 2. Stage lease expiry, recycling, actor marking, and issuance.
 3. Verify the next external transaction against the current staged contract
    state. Reject missing or duplicate inputs and accumulate resource use.

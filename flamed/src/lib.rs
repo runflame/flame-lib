@@ -1,9 +1,9 @@
 //! `flamed`, the Flame node.
 //!
-//! One archival node. It opens a chain from a derived genesis, keeps a
-//! current Utreexo proof for every unspent contract, indexes history by
-//! contract and by predicate, archives every block it accepts, and answers
-//! wallets over JSON-RPC 2.0.
+//! One archival node. It opens a chain from a derived genesis, keeps the
+//! Utreexo forest that proves every unspent contract, indexes history by
+//! contract and by predicate, all in its database, archives every block it
+//! accepts, and answers wallets over JSON-RPC 2.0.
 //!
 //! Everything that exists only because minting and consensus are not
 //! designed yet — genesis allocations and the interval minter — is behind
@@ -16,8 +16,9 @@
 //! why.
 
 pub mod cells;
-pub mod cold;
+pub mod coins;
 pub mod config;
+pub mod db;
 pub mod genesis;
 pub mod history;
 pub mod index;
@@ -30,6 +31,7 @@ pub mod rpc;
 pub mod store;
 pub mod utxos;
 
+pub use coins::{BlockBytes, CoinBytes, Coins, Taken, TxBytes};
 pub use config::{ChainParamsFile, GenesisFile, NodeConfig};
 pub use indexer::{CoreBlock, CoreError, CoreIndexer, MockIndexer};
 pub use node::{Node, NodeError, ProofStatus, SharedNode, TipInfo, TxStatus};

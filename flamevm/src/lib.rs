@@ -31,7 +31,7 @@ pub use constraints::{
     Commitment, CommitmentWitness, Constraint, Expression, SecretConstraint, Variable,
 };
 pub use contract::{Contract, ContractID, Predicate, PredicateTree, TaprootOpening};
-pub use crypto::{Merlin, Point};
+pub use crypto::{Merlin, Point, POINT_LEN, SIGNATURE_LEN};
 pub use dict::Dict;
 pub use errors::VMError;
 pub use fees::{CheckedFee, MAX_FEE};
@@ -39,7 +39,7 @@ pub use message::{Message, MessageID};
 pub use msm::MultiscalarMul;
 pub use ops::Instruction;
 pub use prover::Prover;
-pub use scalar::Scalar;
+pub use scalar::{Scalar, SCALAR_LEN};
 pub use script::{Script, ScriptBuilder};
 pub use slice::Slice;
 pub use token::{
@@ -49,8 +49,8 @@ pub use value::Value;
 pub use verifier::Verifier;
 
 pub use tx::{
-    EffectID, ExternalTx, InternalTx, Limits, SigningInstructions, TxEntry, TxHeader, TxID, TxLog,
-    TxMetrics, UnsignedTx,
+    check_log_proof, EffectID, ExternalTx, InternalTx, Limits, SigningInstructions, TxEntry,
+    TxHeader, TxID, TxLog, TxMetrics, UnsignedTx,
 };
 #[cfg(feature = "debugger")]
 pub use vm::debugger;

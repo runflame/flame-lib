@@ -48,7 +48,7 @@ impl CellValue {
     }
 
     pub fn point(point: Point) -> Self {
-        Self::from_witness(CellWitness::Point(point)).expect("32-byte Point fits in a Cell")
+        Self::from_witness(CellWitness::Point(point)).expect("56-byte Point fits in a Cell")
     }
     pub fn commitment(commitment: Commitment) -> Self {
         Self::point(Point::commitment(commitment))
@@ -58,7 +58,7 @@ impl CellValue {
     }
     pub fn scalar(scalar: impl Into<Scalar>) -> Self {
         Self::from_witness(CellWitness::Scalar(scalar.into()))
-            .expect("32-byte Scalar fits in a Cell")
+            .expect("56-byte Scalar fits in a Cell")
     }
     pub fn contract(contract: Contract) -> Result<Self, CellError> {
         Self::from_witness(CellWitness::Contract(contract))
@@ -129,5 +129,11 @@ impl Deref for CellValue {
 }
 
 pub(crate) fn array32(bytes: &[u8]) -> Option<[u8; 32]> {
+    bytes.try_into().ok()
+}
+
+/// The encoding of a group element: [`crate::POINT_LEN`] bytes, unlike the
+/// 32-byte identifiers [`array32`] reads.
+pub(crate) fn point_bytes(bytes: &[u8]) -> Option<[u8; crate::POINT_LEN]> {
     bytes.try_into().ok()
 }

@@ -33,10 +33,7 @@ on:
       - 'flamewallet-ffi/**'
       - 'flamevm/**'
       - 'merkle/**'
-      - 'musig/**'
       - 'readerwriter/**'
-      - 'spacesuit/**'
-      - 'starsig/**'
       - '.github/workflows/flamed-image.yml'
   pull_request:
     branches: [ main ]
@@ -54,10 +51,7 @@ on:
       - 'flamewallet-ffi/**'
       - 'flamevm/**'
       - 'merkle/**'
-      - 'musig/**'
       - 'readerwriter/**'
-      - 'spacesuit/**'
-      - 'starsig/**'
       - '.github/workflows/flamed-image.yml'
   workflow_dispatch:
 
@@ -82,7 +76,7 @@ jobs:
       # BIP-39's all-zero entropy, public everywhere: dry runs only.
       DRY_RUN_MNEMONIC: abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about
       # Its first testnet receiving address, which `flamed address` printed.
-      DRY_RUN_HOLDER: t1jm7lvg3wswggzq5jk0pfu9ayxrlxkl0qqq8ayxe37v2xjl5zscqqme4sc8i14fc9hj4zjzcqvrmu5wylx9lsl8j7yxh3shdzalqyjjvymtpfretq6hprkj
+      DRY_RUN_HOLDER: t1v6gxjj2jvfj855xl9fed5znwk0kdhr6fz6zln22jvdnwukrsgq9jnshsrd3gax87xnlrrwwrudzyd993yt5l7tut2y4tejeui1pra0973uauc28v0am60mgecqhw7rtp3q9ycxp7eguy65dmv6ct4pcdde07c5crnhq49sr7wp7mdt94mz8200kg4an5ypx0gl
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:

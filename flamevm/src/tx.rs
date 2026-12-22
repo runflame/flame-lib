@@ -5,7 +5,7 @@ use cells::{
     CellSlice, Trie,
 };
 use core::convert::TryFrom;
-use curve25519_dalek::ristretto::CompressedRistretto;
+use decaf448::decaf::CompressedDecaf;
 use musig::Signature;
 use std::sync::Arc;
 
@@ -19,7 +19,7 @@ use crate::prover::Prover;
 use crate::script::ScriptBuilder;
 use crate::verifier::Verifier;
 use crate::vm::{BlockContext, DeferredSig, VM};
-use crate::{Scalar, Value};
+use crate::{Scalar, Value, SIGNATURE_LEN};
 
 #[allow(dead_code)]
 mod wire {
@@ -92,6 +92,23 @@ pub(crate) fn pruned_log(entries: &[TxEntry]) -> Result<Cell, CellError> {
     Cell::from_pruned(1, vec![log.hash(0)?], vec![log.depth(0)?])
 }
 
+/// Checks that `body`, an external transaction's [`ExternalTx::log_proof`], proves its log to be `log` to one who knows
+/// its id `txid`: the body's hash a level below its own is the id, and the log it commits to is `log`.
+pub fn check_log_proof(txid: &TxID, body: &Cell, log: &TxLog) -> Result<(), CellError> {
+    let level = body
+        .level()
+        .checked_sub(1)
+        .ok_or(CellError::InvalidFormat)?;
+    if body.hash(level)? != txid.0 {
+        return Err(CellError::InvalidFormat);
+    }
+    let decoded = wire::TxBody::from_cell(body, &mut ())?;
+    if decoded.log.reference().commitment() != pruned_log(log.entries())?.commitment() {
+        return Err(CellError::InvalidFormat);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 fn body_cell(
     header: TxHeader,
@@ -152,7 +169,7 @@ impl ExternalTx {
         available.extend(&CellIndex::collect(Arc::new(self.program()?))?)?;
         Ok(Arc::new(available))
     }
-    pub fn signature_bytes(&self) -> Option<[u8; 64]> {
+    pub fn signature_bytes(&self) -> Option<[u8; SIGNATURE_LEN]> {
         self.signature.map(|s| s.to_bytes())
     }
     pub fn proof_bytes(&self) -> Vec<u8> {
@@ -173,6 +190,23 @@ impl ExternalTx {
             return Err(CellError::InvalidFormat);
         }
         Ok(body)
+    }
+
+    /// What proves its log to one who knows only its id: its body, the program pruned a level above the body's own,
+    /// so the body's hash at its own level, the id, stays. See [`check_log_proof`].
+    pub fn log_proof(&self) -> Result<Cell, CellError> {
+        let body = self.body()?;
+        let level = body.level().checked_add(1).ok_or(CellError::InvalidLevel)?;
+        let program = transaction_program(&self.program()?, &self.witnesses)?.prune(level)?;
+        wire::TxBody {
+            header: wire::TxHeader {
+                version: self.header.version,
+                locktime: self.header.locktime,
+            },
+            program: program.into(),
+            log: cells::ctl::Ref::from_reference(self.log_commitment.clone().into()),
+        }
+        .to_cell()
     }
 
     /// Factual root ID including the signature and R1CS proof.
@@ -249,8 +283,8 @@ impl ExternalTx {
 
 impl CellEncode for ExternalTx {
     fn encode(&self, b: &mut CellBuilder) -> Result<(), CellError> {
-        let signature = self.signature_bytes().unwrap_or([0; 64]);
-        if self.signature.is_some() && signature == [0; 64] {
+        let signature = self.signature_bytes().unwrap_or([0; SIGNATURE_LEN]);
+        if self.signature.is_some() && signature == [0; SIGNATURE_LEN] {
             return Err(CellError::InvalidFormat);
         }
         let proof = self.proof_bytes();
@@ -295,14 +329,14 @@ impl ExternalTx {
     ) -> Result<Self, CellError> {
         let length = s.preload(|s| {
             s.load_ref()?;
-            s.load_bytes(64)?;
+            s.load_bytes(SIGNATURE_LEN)?;
             s.load_u16()
         })?;
         if usize::from(length) > max_proof_bytes {
             return Err(CellError::LimitExceeded);
         }
         let tx = wire::Tx::decode(s, r)?;
-        let signature = if tx.signature == [0; 64] {
+        let signature = if tx.signature == [0; SIGNATURE_LEN] {
             None
         } else {
             Some(Signature::from_bytes(tx.signature).map_err(|_| CellError::InvalidFormat)?)
@@ -426,7 +460,7 @@ pub struct SigningInstructions {
     pub txid: TxID,
     /// The tx-bound `(verification_key, contract_id)` authorizations, in
     /// `signtx` order — the multi-message context to sign.
-    pub items: Vec<(CompressedRistretto, ContractID)>,
+    pub items: Vec<(CompressedDecaf, ContractID)>,
 }
 
 /// A built-but-unsigned external transaction (lifecycle step 1→2).
@@ -437,7 +471,7 @@ pub struct UnsignedTx {
     proof: R1CSProof,
     log: TxLog,
     metrics: TxMetrics,
-    txbound_items: Vec<(CompressedRistretto, ContractID)>,
+    txbound_items: Vec<(CompressedDecaf, ContractID)>,
     txid: TxID,
     log_commitment: Cell,
     program_root: Cell,
@@ -668,12 +702,12 @@ pub enum TxEntry {
     /// whose `ContractOpen` frame ran `issuepriv`. Soundness of the qty
     /// commitment + 64-bit range proof is established through the
     /// constraint system.
-    IssuePriv(CompressedRistretto, CompressedRistretto),
+    IssuePriv(CompressedDecaf, CompressedDecaf),
 
     /// Retirement: an asset value has been *destroyed* from circulation.
     /// Same `(qty_point, flv_point)` shape as `Issue`. Cleartext or
     /// encrypted symmetrically.
-    Retire(CompressedRistretto, CompressedRistretto),
+    Retire(CompressedDecaf, CompressedDecaf),
 
     /// Fee: a transaction fee of `qty` flames recorded by `op_fee`.
     /// Carried as a bare `u64` (no commitment) — the cleartext
@@ -876,12 +910,12 @@ impl CellDecode for TxEntry {
             }
             Self::TAG_ISSUE_PUB => Self::IssuePub(Scalar::decode(s, r)?, Scalar::decode(s, r)?),
             Self::TAG_ISSUE_PRIV => Self::IssuePriv(
-                CompressedRistretto(<[u8; 32]>::decode(s, r)?),
-                CompressedRistretto(<[u8; 32]>::decode(s, r)?),
+                CompressedDecaf(<[u8; crate::POINT_LEN]>::decode(s, r)?),
+                CompressedDecaf(<[u8; crate::POINT_LEN]>::decode(s, r)?),
             ),
             Self::TAG_RETIRE => Self::Retire(
-                CompressedRistretto(<[u8; 32]>::decode(s, r)?),
-                CompressedRistretto(<[u8; 32]>::decode(s, r)?),
+                CompressedDecaf(<[u8; crate::POINT_LEN]>::decode(s, r)?),
+                CompressedDecaf(<[u8; crate::POINT_LEN]>::decode(s, r)?),
             ),
             Self::TAG_FEE => Self::Fee(s.load_u64()?),
             Self::TAG_ACTOR_SAVE => {
@@ -1010,6 +1044,27 @@ mod envelope_tests {
     }
 
     #[test]
+    fn the_log_proof_of_a_transaction_proves_its_log_to_its_id() {
+        let tx = build(ScriptBuilder::new().nop());
+        let log = tx.verify(Limits { gas: 1_000_000 }).unwrap();
+        let proof = tx.log_proof().unwrap();
+        assert!(
+            proof.refs()[0].as_resident().unwrap().is_pruned(),
+            "the program"
+        );
+        check_log_proof(&tx.txid, &proof, &log).unwrap();
+
+        let other = build(ScriptBuilder::new().nop().nop());
+        assert!(check_log_proof(&other.txid, &proof, &log).is_err());
+        assert!(!log.entries().is_empty());
+        assert!(check_log_proof(&tx.txid, &proof, &TxLog(Vec::new())).is_err());
+        assert!(
+            check_log_proof(&tx.txid, &tx.body().unwrap(), &log).is_err(),
+            "a body not pruned proves nothing at the level below its own"
+        );
+    }
+
+    #[test]
     fn inline_authorization_changes_witness_id_but_not_body_id() {
         let a = build(ScriptBuilder::new().nop());
         let mut b = a.clone();
@@ -1021,7 +1076,7 @@ mod envelope_tests {
         );
         assert_ne!(a.witness_id().unwrap(), b.witness_id().unwrap());
         b.verify(Limits { gas: 1_000_000 }).unwrap();
-        let mut bytes = [0; 64];
+        let mut bytes = [0; 112];
         bytes[0] = 1;
         b.signature = Some(Signature::from_bytes(bytes).unwrap());
         assert_eq!(a.txid, b.txid);
@@ -1030,7 +1085,7 @@ mod envelope_tests {
             b.verify(Limits { gas: 1_000_000 }),
             Err(VMError::SpuriousTxBoundSignature)
         ));
-        b.signature = Some(Signature::from_bytes([0; 64]).unwrap());
+        b.signature = Some(Signature::from_bytes([0; 112]).unwrap());
         assert!(matches!(b.to_cell(), Err(CellError::InvalidFormat)));
     }
 
@@ -1143,17 +1198,17 @@ mod envelope_tests {
     fn inline_proof_length_is_bounded_and_consumed_exactly() {
         let tx = build(ScriptBuilder::new().nop());
         let root = tx.to_cell().unwrap();
-        assert_eq!(&root.payload()[..64], &[0; 64]);
+        assert_eq!(&root.payload()[..112], &[0; 112]);
         assert_eq!(
-            u16::from_le_bytes(root.payload()[64..66].try_into().unwrap()) as usize,
+            u16::from_le_bytes(root.payload()[112..114].try_into().unwrap()) as usize,
             tx.proof_bytes().len()
         );
-        assert_eq!(&root.payload()[66..], tx.proof_bytes());
+        assert_eq!(&root.payload()[114..], tx.proof_bytes());
         let mut payload = root.payload().to_vec();
-        payload[64..66].copy_from_slice(&u16::MAX.to_le_bytes());
+        payload[112..114].copy_from_slice(&u16::MAX.to_le_bytes());
         let forged = Cell::new(payload, root.refs().to_vec()).unwrap();
         assert!(matches!(
-            ExternalTx::from_cell_bounded(&forged, &mut (), 1, 1, 2497),
+            ExternalTx::from_cell_bounded(&forged, &mut (), 1, 1, 3921),
             Err(CellError::LimitExceeded)
         ));
         let mut payload = root.payload().to_vec();
@@ -1161,7 +1216,7 @@ mod envelope_tests {
         let forged = Cell::new(payload, root.refs().to_vec()).unwrap();
         let bytes = forged.encode().unwrap();
         assert!(matches!(
-            ExternalTx::from_bytes_bounded(&bytes, 1, 1, 2497),
+            ExternalTx::from_bytes_bounded(&bytes, 1, 1, 3921),
             Err(CellError::TrailingBytes)
         ));
     }
@@ -1343,7 +1398,7 @@ mod envelope_tests {
     #[test]
     fn canonical_external_tx_vector_and_bounds() {
         // Fixed R1CS bytes keep this transport/shape vector independent of prover randomness.
-        const PROOF: &str = "007e5de4349c5b87f2e1003095aff2e310801e2504b706bc6c062076eee49f90366625b75748908fb2492dd909a6d1428001dfdd201a0a7fae70911cf29112c8319e9d0eba4ca7fe137d5f8026614ab8736204ea46c213d9a20d0d663aa3e8ff1676fcd93dc1cba92d2f820b5b8ae5c99bacce0610dc799f050d1dec5effd5cb6c96950b0ad392e7414252008e6ff97d385437f30c74f106ae586522db4a9d73241ca0ed4f24798b31981e98e96bc121852a567728380ca00d12ee8556c220c13c3ed16d35fca58a3a3773120657b5b49cac1830a472bd083c51f4012ab7de25450a4544cdee6b7577d97a9c3e5a3267da4e13e2ef36a65ce83697cc498f00d005000000000000000000000000000000000000000000000000000000000000000027e4219ec9efc32f50b4b1c8766037a812d135363cbaa38be71527de967eb20839057e9d2324d2932cba8c6a646bb2b9f09661cd1ef8977bbd1df4813803e4040000000000000000000000000000000000000000000000000000000000000000ecd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010";
+        const PROOF: &str = "00f0b043db05b0ed2601d61fd735a4fe440ec3fc85ee43a4b61c853632fa90c3ea0aa6b977c865450e0d3dc8170ad076b447afb428f8235dcebaf02805f826c64c4a8beafae5070a7df6bb4ef9c8cd9c29e4e1440fe9053858ed7766e5fac8c8fec92a949104701759b4beb212f33469aad6e164d1f6b23272bd15b1898165ea785bdc682366d425842a97ebec60d293ede05dcba2911384c4df07452fd259ab183510fc85aeb36a33ca2930b30aafb0d4ce34f8a78d50cc1b28de39b882f671f4a6d7c1284abef9bff8cbbac45007a23f07e420880458e6be8d532190964d24dffc40a45b85ddbedc5897e86c0be001551554ed4064343b9c911a31e87ca1e21ed414cb5b515a00b9018dbac3c4367e32c18608a9a742c3ef6ac6a2d09f89637b6c002f318ee64fd9871a1183204bd30674af9b31c08b5392ffcfaae3e81e34e9d843c7df617ba58f7dd873837bea035502927b99d35e405040518e274c269879ee1ce73de34a9c7290853a2e5977038d8779d0e22ee306a57a5fa7feb8271ea666cf3df505a4dcf59c41304715db302f0b8084eb1de0fdfcc3c3995e8c9dcbe9f4813347873426839a6973692bc03ee8f8403388bb42e143e4e7afa533d976df0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000fe4e9c808c887d893db9e725ebe946f3f12fa7a0de26af5ce65650fe1a6fa2d012692d0f516f2080b107e61ce6620871e425f89785e95a07d86b1cf46ef27c88511ec7871ab6dd89d34e0ea07a941126e085e87f247f5510fddc494f101de24c12002a1e727c51f58dd1085470b3e5220000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f24458ab92c27823558fc58d72c26c219036d6ae49db4ec4e923ca7cffffffffffffffffffffffffffffffffffffffffffffffffffffff3f";
         let log_commitment = Cell::from_pruned(1, vec![[0x11; 32]], vec![0]).unwrap();
         let mut tx = ExternalTx {
             header: TxHeader {
@@ -1364,8 +1419,8 @@ mod envelope_tests {
                 .id(),
         );
         let root = tx.to_cell().unwrap();
-        let mut expected_payload = vec![0; 64];
-        expected_payload.extend_from_slice(&417u16.to_le_bytes());
+        let mut expected_payload = vec![0; 112];
+        expected_payload.extend_from_slice(&729u16.to_le_bytes());
         expected_payload.extend_from_slice(&hex_bytes(PROOF));
         assert_eq!(root.payload(), expected_payload);
         assert_eq!(root.refs().len(), 1);
@@ -1383,26 +1438,26 @@ mod envelope_tests {
         );
         assert_eq!(
             hex(&root.id()),
-            "4aa568dabfb40a5ad6251fbbc67bd021cee5574f4c96553ca60f0e74b0db8ae1"
+            "0112c066248832695daa1cc438164e6d90e0e9fccf3239101ef7c88bdeab4899"
         );
         let bytes = tx.to_bytes().unwrap();
-        let decoded = ExternalTx::from_bytes_bounded(&bytes, 1, 1, 417).unwrap();
+        let decoded = ExternalTx::from_bytes_bounded(&bytes, 1, 1, 729).unwrap();
         assert_eq!(decoded.to_bytes().unwrap(), bytes);
         assert_eq!(decoded.encoded_size(), bytes.len());
 
         let mut trailing = bytes.clone();
         trailing.push(0);
-        assert!(ExternalTx::from_bytes_bounded(&trailing, 1, 1, 417).is_err());
+        assert!(ExternalTx::from_bytes_bounded(&trailing, 1, 1, 729).is_err());
         assert!(matches!(
-            ExternalTx::from_bytes_bounded(&bytes, 2, 1, 417),
+            ExternalTx::from_bytes_bounded(&bytes, 2, 1, 729),
             Err(CellError::InvalidFormat)
         ));
         assert!(matches!(
-            ExternalTx::from_bytes_bounded(&bytes, 1, 0, 417),
+            ExternalTx::from_bytes_bounded(&bytes, 1, 0, 729),
             Err(CellError::LimitExceeded)
         ));
         assert!(matches!(
-            ExternalTx::from_bytes_bounded(&bytes, 1, 1, 416),
+            ExternalTx::from_bytes_bounded(&bytes, 1, 1, 728),
             Err(CellError::LimitExceeded)
         ));
 
@@ -1427,7 +1482,7 @@ mod envelope_tests {
         );
         let bytes = unknown_version.to_bytes().unwrap();
         assert!(matches!(
-            ExternalTx::from_bytes_bounded(&bytes, 2, 1, 417),
+            ExternalTx::from_bytes_bounded(&bytes, 2, 1, 729),
             Err(CellError::InvalidFormat)
         ));
     }

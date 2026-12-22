@@ -33,7 +33,7 @@ fn golden_consensus_hashes() {
                     state: Value::Scalar(Scalar::from(42u64)),
                 },
             ],
-            "aecd677b8e5e59c3e5dc5bbe3ab0133c9d4ccc000291eb3730c3f15374fb55f8",
+            "b7564e211ee428e683208e3335f4345bac337c00fae127c6d776f0a5aaec5e8e",
         ),
         (
             vec![
@@ -64,7 +64,7 @@ fn golden_consensus_hashes() {
     }
     assert_eq!(
         hex(&state_root(&Value::Scalar(Scalar::from(42u64)))),
-        "228e117e651446f12d17e89a542ac6b5af34a88c3cc1fd1e496dfdd94b0cabcf"
+        "e48e69492f9489e5ce7e38fb347cb9cc6eeca1fc13548883d2b5e5189640dfcb"
     );
     assert_eq!(
         hex(&code_root(&[0x1d])),
@@ -75,14 +75,14 @@ fn golden_consensus_hashes() {
         "98cf202457011106ee0345b2b2b5cd239ce36b57997d4398614c03211139dfde"
     );
     let contract = Contract::new(
-        Predicate::opaque(CompressedRistretto([0x77; 32])),
+        Predicate::opaque(CompressedDecaf([0x77; 56])),
         Anchor([0x88; 32]),
         Value::Scalar(Scalar::from(9u64)),
     )
     .unwrap();
     assert_eq!(
         hex(&contract.id()),
-        "64627d3704e75e34c296d2718ccb37724cbaf979c766fa06128cb9d717f09ba9"
+        "ba3cd22cec39b69acc533c470010f38f413b282bd1bfba78b1d6852f7e89f497"
     );
     assert_eq!(
         hex(TxID::from_log(&[
@@ -91,7 +91,7 @@ fn golden_consensus_hashes() {
             TxEntry::Output(contract)
         ])
         .as_bytes()),
-        "5412d3b07ac33d69caddde19f517fe5cb32772b26348fa6328e81c9af3e50827"
+        "84b02dbcaba9da209357fa6118b9610f56cc26c51ef136460798eccd1eafa4e6"
     );
     assert_ne!(
         TxID::from_log(&[header(), TxEntry::Data(vec![1]), TxEntry::Fee(7)]),
@@ -189,22 +189,16 @@ fn golden_txlog_wire_encoding() {
     }
     for (entry, tag, first, second) in [
         (
-            TxEntry::IssuePriv(
-                CompressedRistretto([0x33; 32]),
-                CompressedRistretto([0x44; 32]),
-            ),
+            TxEntry::IssuePriv(CompressedDecaf([0x33; 56]), CompressedDecaf([0x44; 56])),
             6,
-            [0x33; 32],
-            [0x44; 32],
+            [0x33; 56],
+            [0x44; 56],
         ),
         (
-            TxEntry::Retire(
-                CompressedRistretto([0x55; 32]),
-                CompressedRistretto([0x66; 32]),
-            ),
+            TxEntry::Retire(CompressedDecaf([0x55; 56]), CompressedDecaf([0x66; 56])),
             7,
-            [0x55; 32],
-            [0x66; 32],
+            [0x55; 56],
+            [0x66; 56],
         ),
     ] {
         assert_eq!(

@@ -24,8 +24,8 @@
 use cells::Cell;
 use core::fmt;
 
-use curve25519_dalek::ristretto::CompressedRistretto;
-use curve25519_dalek::scalar::Scalar as DalekScalar;
+use decaf448::decaf::CompressedDecaf;
+use decaf448::scalar::Scalar as DalekScalar;
 use flamechain::utreexo::Proof;
 use flamechain::BlockTx;
 use flamekd::ReceivingAddress;
@@ -310,7 +310,7 @@ pub(crate) fn issue_program<R: RngCore + CryptoRng>(
     outputs: &[OutputSpec],
     fee: u64,
     rng: &mut R,
-) -> Result<(ScriptBuilder, [u8; 64]), BuilderError> {
+) -> Result<(ScriptBuilder, [u8; flamevm::SIGNATURE_LEN]), BuilderError> {
     let minted = Commitment::blinded_with_factor(Scalar::from(qty), nonzero_scalar(rng));
     let sealed = seal(outputs, rng);
 
@@ -349,7 +349,7 @@ pub(crate) fn issue_program<R: RngCore + CryptoRng>(
 pub(crate) fn signcall_tx(
     contract: &Contract,
     program: ScriptBuilder,
-    signature: [u8; 64],
+    signature: [u8; flamevm::SIGNATURE_LEN],
     header: TxHeader,
     limits: Limits,
 ) -> Result<(ExternalTx, Vec<Created>), BuilderError> {
@@ -453,10 +453,10 @@ fn mix_and_output(
 /// wiped as soon as the commitments were built from them. A clear output
 /// keeps its opening instead, which the script publishes.
 struct SealedOutput {
-    predicate: CompressedRistretto,
+    predicate: CompressedDecaf,
     qty: Commitment,
     flv: Commitment,
-    qty_point: CompressedRistretto,
+    qty_point: CompressedDecaf,
     opening: Option<ClearOpening>,
     note: Vec<u8>,
 }

@@ -73,24 +73,24 @@ test('addresses and ownership', () => {
     const first = wallet.nextAddress();
     assert.deepEqual(first.path, { branch: 0, index: 0 });
     assert.ok(first.receivingAddress.startsWith('t1'));
-    assert.equal(first.receivingAddress.length, 120);
-    assert.ok(first.receivingAddress.slice(60).startsWith('i1'));
+    assert.equal(first.receivingAddress.length, 196);
+    assert.ok(first.receivingAddress.slice(98).startsWith('i1'));
     assert.equal(wallet.nextIndex(), 1);
     assert.deepEqual(wasm.receivingAddressToPredicate(first.receivingAddress, 'testnet'), first.predicate);
     assert.deepEqual(wasm.receivingAddressToPredicate(first.receivingAddress.toUpperCase(), 'testnet'), first.predicate);
-    assert.throws(() => wasm.receivingAddressToPredicate(first.receivingAddress.slice(0, 60), 'testnet'), flameError('invalidAddress'));
+    assert.throws(() => wasm.receivingAddressToPredicate(first.receivingAddress.slice(0, 98), 'testnet'), flameError('invalidAddress'));
     const corrupted = first.receivingAddress.slice(0, -1) + (first.receivingAddress.endsWith('q') ? 'p' : 'q');
     assert.throws(() => wasm.receivingAddressToPredicate(corrupted, 'testnet'), flameError('invalidAddress'));
     assert.throws(() => wasm.receivingAddressToPredicate(first.receivingAddress, 'mainnet'), flameError('invalidAddress'));
     assert.deepEqual(wallet.owns(first.predicate, 0), { branch: 0, index: 0 });
-    assert.equal(wallet.owns(new Uint8Array(32).fill(1), 5), undefined);
+    assert.equal(wallet.owns(new Uint8Array(56).fill(1), 5), undefined);
     assert.ok(wallet.receivingKey().startsWith('testrecv1'));
     assert.ok(wallet.viewKey().startsWith('testview1'));
 
     const mainnet = wasm.Wallet.fromSeed(bytes(clear.seed), 'mainnet', 0).nextAddress();
-    assert.equal(mainnet.receivingAddress.length, 120);
+    assert.equal(mainnet.receivingAddress.length, 196);
     assert.ok(mainnet.receivingAddress.startsWith('f1'));
-    assert.ok(mainnet.receivingAddress.slice(60).startsWith('e1'));
+    assert.ok(mainnet.receivingAddress.slice(98).startsWith('e1'));
     assert.deepEqual(wasm.receivingAddressToPredicate(mainnet.receivingAddress, 'mainnet'), mainnet.predicate);
     assert.ok(mainnet.trackingAddress.startsWith('f1'));
     assert.equal(wasm.predicateToTrackingAddress(mainnet.predicate, 'mainnet'), mainnet.trackingAddress);
@@ -98,7 +98,7 @@ test('addresses and ownership', () => {
 
 test('tracking addresses', () => {
     const first = wasm.Wallet.fromSeed(bytes(clear.seed), 'testnet', 0).nextAddress();
-    assert.equal(first.trackingAddress, first.receivingAddress.slice(0, 60));
+    assert.equal(first.trackingAddress, first.receivingAddress.slice(0, 98));
     assert.equal(
         wasm.predicateToTrackingAddress(wasm.receivingAddressToPredicate(first.receivingAddress, 'testnet'), 'testnet'),
         first.trackingAddress
@@ -111,16 +111,16 @@ test('tracking addresses', () => {
     assert.ok(!wasm.validateTrackingAddress(first.receivingAddress, 'testnet'));
     assert.throws(() => wasm.validateReceivingAddress(first.receivingAddress, 'Testnet'), TypeError);
     assert.throws(() => wasm.validateTrackingAddress(first.trackingAddress, 'regtest'), TypeError);
-    for (const predicate of [new Uint8Array(31).fill(1), new Uint8Array(32), new Uint8Array(32).fill(0xff)]) {
+    for (const predicate of [new Uint8Array(55).fill(1), new Uint8Array(56), new Uint8Array(56).fill(0xff)]) {
         assert.throws(() => wasm.predicateToTrackingAddress(predicate, 'testnet'),
             flameError('invalidBytes', { what: 'predicate' }));
     }
 });
 
 test('constants', () => {
-    assert.equal(wasm.memoMaxBytes(), 4006);
+    assert.equal(wasm.memoMaxBytes(), 3958);
     // `FLAME_FLAVOR = 1`, as a little-endian scalar.
-    const one = new Uint8Array(32);
+    const one = new Uint8Array(56);
     one[0] = 1;
     assert.deepEqual(wasm.nativeFlavor(), one);
 });
