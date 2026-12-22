@@ -15,8 +15,8 @@ final class FlameWalletTests: XCTestCase {
         let first = try wallet.nextAddress()
         XCTAssertEqual(first.path, KeyPath(branch: 0, index: 0))
         XCTAssertTrue(first.receivingAddress.hasPrefix("t1"))
-        XCTAssertEqual(first.receivingAddress.count, 120)
-        XCTAssertTrue(first.receivingAddress.dropFirst(60).hasPrefix("i1"))
+        XCTAssertEqual(first.receivingAddress.count, 196)
+        XCTAssertTrue(first.receivingAddress.dropFirst(98).hasPrefix("i1"))
         XCTAssertEqual(wallet.nextIndex(), 1)
 
         let predicate = try receivingAddressToPredicate(address: first.receivingAddress, network: .testnet)
