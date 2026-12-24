@@ -52,8 +52,9 @@ pub const MOST_ASKED: usize = 4096;
 /// How many headers an offer carries at most.
 pub const MAX_PROOF: usize = 10_000;
 
-/// How many snapshots a node keeps.
-const KEPT: usize = 2;
+/// How many snapshots a node keeps that no seal covers yet: the oldest of them, and the newest. A seal lands on Bitcoin
+/// a block after the Flame block it seals, so the snapshot it covers is rarely the newest.
+const PENDING: usize = 8;
 
 /// The BFT id of the block of `header`: genesis as BFT knows it at height 0; a minter number of `u32::MAX`, a trivial
 /// block's, as no minter.
@@ -599,7 +600,35 @@ struct Kept {
     lower: Vec<BlockHeader>,
 }
 
-/// The snapshots a node serves: those of its last two finalized blocks of a height that is a multiple of `every`.
+impl Kept {
+    /// Its offer, up to the lowest block at or above it that is sealed, as `sealed` tells by session and hash, the
+    /// headers above it read by `above` by height. `None` if none is, or the offer would pass [`MAX_MESSAGE`].
+    fn offer(
+        &self,
+        above: impl Fn(u64) -> Option<BlockHeader>,
+        sealed: impl Fn(u64, &[u8; 32]) -> bool,
+    ) -> Option<Offer> {
+        let snapshot = self.lower.last().expect("not empty");
+        let mut headers = self.lower.clone();
+        let mut top = snapshot.clone();
+        while !sealed(top.slot.session, &top.id().into_bytes()) {
+            if headers.len() >= MAX_PROOF {
+                return None;
+            }
+            top = above(top.height + 1)?;
+            headers.push(top.clone());
+        }
+        let offer = Offer {
+            height: snapshot.height,
+            headers,
+            head: self.state.head().into(),
+        };
+        (offer.encode().len() <= MAX_MESSAGE).then_some(offer)
+    }
+}
+
+/// The snapshots a node serves, of its finalized blocks of a height that is a multiple of `every`: the newest it can
+/// offer, and those above it that no seal covers yet.
 #[derive(Debug)]
 pub struct Served {
     every: u64,
@@ -636,14 +665,18 @@ impl Served {
             .extend(lower.into_iter().map(|header| (header.height, header)));
     }
 
-    /// Keeps the snapshot of the block of `header`, `state` the state after it, the headers below it read by `below`
-    /// by height, or from the snapshot it started from. Whether it could: not if the headers it needs are missing, or
-    /// too many.
+    /// Keeps the snapshot of the block of `header`, `state` the state after it, the headers below it read by `at` by
+    /// height, or from the snapshot it started from. Whether it could: not if the headers it needs are missing, or too
+    /// many.
+    ///
+    /// It then keeps the newest snapshot it could offer, a block at or above it sealed as `sealed` tells by session
+    /// and hash, and those above it, which no seal covers yet: at most [`PENDING`] of them, the oldest and the newest.
     pub fn keep(
         &mut self,
         header: BlockHeader,
         state: Arc<StateParts>,
-        below: impl Fn(u64) -> Option<BlockHeader>,
+        at: impl Fn(u64) -> Option<BlockHeader>,
+        sealed: impl Fn(u64, &[u8; 32]) -> bool,
     ) -> bool {
         let top = header.height;
         let mut lower = vec![header];
@@ -658,15 +691,24 @@ impl Served {
                 return false;
             }
             let height = last.height - 1;
-            let Some(next) = below(height).or_else(|| self.known.get(&height).cloned()) else {
+            let Some(next) = at(height).or_else(|| self.known.get(&height).cloned()) else {
                 return false;
             };
             lower.push(next);
         }
         lower.reverse();
         self.kept.push_back(Kept { state, lower });
-        while self.kept.len() > KEPT {
-            self.kept.pop_front();
+        let covered = self
+            .kept
+            .iter()
+            .rposition(|kept| kept.offer(&at, &sealed).is_some());
+        if let Some(covered) = covered {
+            self.kept.drain(..covered);
+        }
+        let pending = self.kept.len() - usize::from(covered.is_some());
+        if pending > PENDING {
+            let oldest = self.kept.len() - pending;
+            self.kept.drain(oldest + 1..oldest + 1 + pending - PENDING);
         }
         let floor = self
             .kept
@@ -694,24 +736,10 @@ impl Served {
         above: impl Fn(u64) -> Option<BlockHeader>,
         sealed: impl Fn(u64, &[u8; 32]) -> bool,
     ) -> Option<Offer> {
-        self.kept.iter().rev().find_map(|kept| {
-            let snapshot = kept.lower.last().expect("not empty");
-            let mut headers = kept.lower.clone();
-            let mut top = snapshot.clone();
-            while !sealed(top.slot.session, &top.id().into_bytes()) {
-                if headers.len() >= MAX_PROOF {
-                    return None;
-                }
-                top = above(top.height + 1)?;
-                headers.push(top.clone());
-            }
-            let offer = Offer {
-                height: snapshot.height,
-                headers,
-                head: kept.state.head().into(),
-            };
-            (offer.encode().len() <= MAX_MESSAGE).then_some(offer)
-        })
+        self.kept
+            .iter()
+            .rev()
+            .find_map(|kept| kept.offer(&above, &sealed))
     }
 
     /// Its answer to `ask`: the parts asked for of the snapshot it keeps at that height, in order, as many as fit in
@@ -1124,7 +1152,12 @@ mod tests {
         let (headers, states) = sessions();
         let below = |height: u64| headers.get(usize::try_from(height).ok()?).cloned();
         let mut served = Served::new(2);
-        assert!(served.keep(headers[4].clone(), Arc::clone(&states[4].parts), below));
+        assert!(served.keep(
+            headers[4].clone(),
+            Arc::clone(&states[4].parts),
+            below,
+            |_, _| false
+        ));
         let taking = served
             .offer(below, sealing(&headers[5]))
             .expect("an offer")
@@ -1144,7 +1177,12 @@ mod tests {
         let (headers, states) = sessions();
         let below = |height: u64| headers.get(usize::try_from(height).ok()?).cloned();
         let mut served = Served::new(2);
-        assert!(served.keep(headers[4].clone(), Arc::clone(&states[4].parts), below));
+        assert!(served.keep(
+            headers[4].clone(),
+            Arc::clone(&states[4].parts),
+            below,
+            |_, _| false
+        ));
         let mut taking = served
             .offer(below, sealing(&headers[5]))
             .expect("an offer")
@@ -1231,8 +1269,18 @@ mod tests {
         let below = |height: u64| headers.get(usize::try_from(height).ok()?).cloned();
         let mut served = Served::new(2);
         assert!(!served.due(0) && !served.due(3) && served.due(2) && served.due(4));
-        assert!(served.keep(headers[2].clone(), Arc::clone(&states[2].parts), below));
-        assert!(served.keep(headers[4].clone(), Arc::clone(&states[4].parts), below));
+        assert!(served.keep(
+            headers[2].clone(),
+            Arc::clone(&states[2].parts),
+            below,
+            |_, _| false
+        ));
+        assert!(served.keep(
+            headers[4].clone(),
+            Arc::clone(&states[4].parts),
+            below,
+            |_, _| false
+        ));
 
         let offer = served.offer(below, sealing(&headers[6])).expect("an offer");
         assert_eq!(offer.height, 4);
@@ -1256,26 +1304,82 @@ mod tests {
         assert_eq!(served.offer(below, |_, _| false), None);
     }
 
+    /// The heights of the snapshots `served` keeps, oldest first.
+    fn kept(served: &Served) -> Vec<u64> {
+        served
+            .kept
+            .iter()
+            .map(|kept| kept.lower.last().expect("not empty").height)
+            .collect()
+    }
+
     #[test]
-    fn a_server_keeps_two_snapshots() {
+    fn a_server_keeps_its_newest_sealed_snapshot_and_those_above() {
         let (headers, states) = sessions();
-        let below = |height: u64| headers.get(usize::try_from(height).ok()?).cloned();
+        let at = |height: u64| headers.get(usize::try_from(height).ok()?).cloned();
         let mut served = Served::new(1);
         for height in 2..=4 {
             assert!(served.keep(
                 headers[height].clone(),
                 Arc::clone(&states[height].parts),
-                below
+                at,
+                sealing(&headers[3])
             ));
         }
-        assert_eq!(served.offer(below, sealing(&headers[2])), None, "2 is gone");
+        assert_eq!(kept(&served), [3, 4], "2 is gone, 3 sealed below 4");
         assert_eq!(
             served
-                .offer(below, sealing(&headers[5]))
+                .offer(at, sealing(&headers[5]))
                 .map(|offer| offer.height),
             Some(4),
-            "3 and 4 kept, the newest sealed above first"
+            "the newest sealed above first"
         );
+    }
+
+    #[test]
+    fn a_server_keeps_a_snapshot_until_a_newer_one_is_sealed() {
+        // A seal lands a Bitcoin block after the block it seals: by then the node has kept newer snapshots.
+        let (headers, states) = sessions();
+        let at = |height: u64| headers.get(usize::try_from(height).ok()?).cloned();
+        let mut served = Served::new(1);
+        for height in 2..=6 {
+            assert!(served.keep(
+                headers[height].clone(),
+                Arc::clone(&states[height].parts),
+                at,
+                |_, _| false
+            ));
+        }
+        assert_eq!(
+            served
+                .offer(at, sealing(&headers[2]))
+                .map(|offer| offer.height),
+            Some(2),
+            "2 is still kept once sealed"
+        );
+    }
+
+    #[test]
+    fn a_server_keeps_the_oldest_unsealed_snapshot_and_the_newest() {
+        let slots: Vec<(Slot, bool)> = (1..=PENDING as u64 + 4)
+            .map(|round| (slot(1, round, false), true))
+            .collect();
+        let (headers, states) = chain(&slots);
+        let at = |height: u64| headers.get(usize::try_from(height).ok()?).cloned();
+        let mut served = Served::new(1);
+        let top = headers.len() - 1;
+        for height in 1..=top {
+            assert!(served.keep(
+                headers[height].clone(),
+                Arc::clone(&states[height].parts),
+                at,
+                |_, _| false
+            ));
+        }
+        let oldest = top as u64 - PENDING as u64 + 2;
+        let mut expected = vec![1];
+        expected.extend(oldest..=top as u64);
+        assert_eq!(kept(&served), expected);
     }
 
     #[test]
@@ -1289,11 +1393,21 @@ mod tests {
         };
         let mut served = Served::new(6);
         assert!(
-            !served.keep(headers[6].clone(), Arc::clone(&states[6].parts), below),
+            !served.keep(
+                headers[6].clone(),
+                Arc::clone(&states[6].parts),
+                below,
+                |_, _| false
+            ),
             "no timed closing block it knows of"
         );
         served.seed(headers[2..=4].to_vec());
-        assert!(served.keep(headers[6].clone(), Arc::clone(&states[6].parts), below));
+        assert!(served.keep(
+            headers[6].clone(),
+            Arc::clone(&states[6].parts),
+            below,
+            |_, _| false
+        ));
         let offer = served.offer(below, sealing(&headers[6])).expect("an offer");
         assert_eq!(offer.headers, headers[2..=6]);
     }

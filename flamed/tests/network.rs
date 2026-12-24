@@ -267,15 +267,18 @@ async fn a_late_node_starts_from_a_snapshot_sealed_on_bitcoin() {
 
     let chains: Vec<SharedNode> = nodes.iter().map(FullNode::chain).collect();
     let mut tasks = run(nodes, peer, &shutdown);
+    // Well past the snapshot block, as when its seal lands on Bitcoin a block later: the minters have kept newer
+    // snapshots since.
+    let past = 4 * EVERY;
     until_within(
         PATIENCE,
         || {
             format!(
-                "every minter finalizes the snapshot block, {EVERY} (they have {:?})",
+                "every minter finalizes height {past}, past the snapshot block, {EVERY} (they have {:?})",
                 heights(&chains)
             )
         },
-        || heights(&chains).iter().all(|&height| height >= EVERY),
+        || heights(&chains).iter().all(|&height| height >= past),
     )
     .await;
 

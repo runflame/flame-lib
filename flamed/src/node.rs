@@ -1038,9 +1038,15 @@ impl FullNode {
             return;
         };
         let chain = std::cell::RefCell::new(&mut *chain);
-        let kept = self.served.keep(header.clone(), Arc::new(state), |height| {
-            header_at(&mut chain.borrow_mut(), height)
-        });
+        // Out of `self` while it keeps, so that whether a block is sealed can be asked of `self`.
+        let mut served = std::mem::replace(&mut self.served, Served::new(1));
+        let kept = served.keep(
+            header.clone(),
+            Arc::new(state),
+            |height| header_at(&mut chain.borrow_mut(), height),
+            |session, hash: &[u8; 32]| self.sealed(session, hash),
+        );
+        self.served = served;
         if kept {
             println!("{}: snapshot kept at height {}", self.name(), header.height);
         } else {
