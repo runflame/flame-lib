@@ -1,8 +1,8 @@
-//! The Flame chain as BFT runs it: blocks are `flamed`'s flamechain blocks, named by their flamechain id, which BFT
+//! The Flame chain as BFT runs it: blocks are `flamestore`'s flamechain blocks, named by their flamechain id, which BFT
 //! computes from its own header; transactions are flamevm's; minters sign with starsig.
 //!
 //! A block is executed against its parent's state as it is validated, on a copy of flamechain's [`Blockchain`] kept
-//! per block, with the block, until the chain finalizes past it; `flamed` takes blocks only once they are final, and a
+//! per block, with the block, until the chain finalizes past it; `flamestore` takes blocks only once they are final, and a
 //! block it has is valid as it stands.
 
 use std::collections::HashMap;
@@ -160,7 +160,7 @@ impl Kind for Flame {
 /// What admits a transaction a peer brought: its id if taken.
 pub type Admit = Box<dyn FnMut(&[u8]) -> Option<[u8; 32]> + Send>;
 
-/// What tells whether `flamed` has a block, final.
+/// What tells whether `flamestore` has a block, final.
 pub type Connected = Box<dyn Fn(&[u8; 32]) -> bool + Send>;
 
 /// A block validated, and the state it leaves.
@@ -194,7 +194,7 @@ impl std::fmt::Debug for Host {
 }
 
 impl Host {
-    /// The host of `signer` on the chain of genesis `genesis` and `params`, whose `flamed` holds `finalized` and the
+    /// The host of `signer` on the chain of genesis `genesis` and `params`, whose `flamestore` holds `finalized` and the
     /// blocks `connected` says it has, taking transactions by `admit`.
     #[must_use]
     pub fn new(
@@ -333,7 +333,7 @@ impl kind::Host<Flame> for Host {
         self.signer.verify(epoch, minter, message, signature)
     }
 
-    /// Executes the block on its parent's state, keeping the state it leaves; a block `flamed` has is valid as it
+    /// Executes the block on its parent's state, keeping the state it leaves; a block `flamestore` has is valid as it
     /// stands. A trivial closing block, of round 0, must be empty and anchored where its parent is.
     fn validate(&mut self, header: &Header, body: &Body) -> bool {
         if (self.connected)(&header.id.hash) {
@@ -444,7 +444,7 @@ mod tests {
         Body::new(block.to_bytes().expect("encodes")).expect("a block")
     }
 
-    /// The host of a fresh chain, its genesis finalized, admitting what `admit` does, whose `flamed` has nothing more.
+    /// The host of a fresh chain, its genesis finalized, admitting what `admit` does, whose `flamestore` has nothing more.
     fn host(admit: Admit) -> (Host, Id) {
         let chain = Blockchain::new(ChainParams::default()).expect("a chain");
         let genesis = chain.tip().into_bytes();

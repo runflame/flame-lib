@@ -17,7 +17,7 @@ use deflagation::Contact;
 use flame_btc::bitcoin::hashes::Hash;
 use flame_btc::bitcoin::{BlockHash, Network, Transaction};
 use flame_btc::{BtcNode, Event, Seals, p2p};
-use flamed::{CoreBlock, CoreError, CoreIndexer};
+use flamestore::{CoreBlock, CoreError, CoreIndexer};
 use tokio_util::sync::CancellationToken;
 
 use crate::peering::Entries;

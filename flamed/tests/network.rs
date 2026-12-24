@@ -20,12 +20,12 @@ use flame_btc::bitcoin::script::{Builder, PushBytes};
 use flame_btc::bitcoin::{Amount, Network, OutPoint, Sequence, TxOut};
 use flame_btc::generator::{Generator, serve};
 use flame_btc::seal::KEY_VIEW;
-use flame_node::bitcoin::BitcoinLink;
-use flame_node::minters::{Key, Signer};
-use flame_node::sessions::AHEAD;
-use flame_node::{FullNode, Settings};
 use flamechain::{Block, BlockHash};
-use flamed::{GenesisFile, Node, SharedNode};
+use flamed::bitcoin::BitcoinLink;
+use flamed::minters::{Key, Signer};
+use flamed::sessions::AHEAD;
+use flamed::{FullNode, Settings};
+use flamestore::{GenesisFile, Node, SharedNode};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
@@ -97,7 +97,7 @@ fn secret(seed: u8) -> [u8; 56] {
     secret
 }
 
-/// The block `flamed` holds at `height`, if any.
+/// The block `flamestore` holds at `height`, if any.
 fn block_at(chain: &SharedNode, height: u64) -> Option<impl PartialEq + std::fmt::Debug> {
     let chain = chain.lock().expect("no node panics");
     chain.block_summary(height).ok().map(|summary| summary.id)
@@ -122,7 +122,7 @@ fn local_settings(every: u64) -> Settings {
     settings
 }
 
-/// The minters, each over its own `flamed` in `dir`, keeping snapshots of every `every`th block.
+/// The minters, each over its own `flamestore` in `dir`, keeping snapshots of every `every`th block.
 fn minters(dir: &Path, genesis: &Path, every: u64) -> Vec<FullNode> {
     let file = GenesisFile::load(genesis).unwrap();
     let nodes: Vec<FullNode> = (1..=MINTERS)
@@ -193,7 +193,7 @@ fn run(
     nodes: Vec<FullNode>,
     peer: SocketAddr,
     shutdown: &CancellationToken,
-) -> Vec<tokio::task::JoinHandle<Result<(), flamed::NodeError>>> {
+) -> Vec<tokio::task::JoinHandle<Result<(), flamestore::NodeError>>> {
     nodes
         .into_iter()
         .map(|node| {
@@ -218,7 +218,7 @@ async fn minters_of_a_bitcoin_session_finalize_one_flame_chain() {
     let dir = TempDir::new().expect("a temporary directory");
     let genesis = genesis(dir.path());
     let shutdown = CancellationToken::new();
-    let nodes = minters(dir.path(), &genesis, flame_node::snapshots::EVERY);
+    let nodes = minters(dir.path(), &genesis, flamed::snapshots::EVERY);
     let (generator, _) = bitcoin(&nodes);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let peer = listener.local_addr().unwrap();
@@ -303,7 +303,7 @@ async fn a_late_node_starts_from_a_snapshot_sealed_on_bitcoin() {
         );
     }
 
-    // The late node: its `flamed` empty, it starts from the minters' snapshot.
+    // The late node: its `flamestore` empty, it starts from the minters' snapshot.
     let mut settings = local_settings(EVERY);
     settings.from_snapshot = true;
     let late = FullNode::open(
@@ -355,7 +355,7 @@ async fn a_late_node_starts_from_a_snapshot_sealed_on_bitcoin() {
         "the minters' coins, no block having spent or made any"
     );
 
-    // Restarted, the late node opens from its `flamed`, its BFT from that tip, the headers below its snapshot kept.
+    // Restarted, the late node opens from its `flamestore`, its BFT from that tip, the headers below its snapshot kept.
     stop_late.cancel();
     late_task.await.unwrap().unwrap();
     drop(late_chain);

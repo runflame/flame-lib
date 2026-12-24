@@ -125,36 +125,3 @@ from fresh coins.
 
 The default fee is 1000 sparks and the default gas limit 1 000 000, what
 the node's tests and Safely use.
-
-## Devnet tests
-
-```sh
-e2e/devnet-smoke.sh
-```
-
-Starts a throwaway node with one-second blocks, restores the genesis
-wallet, pays a fresh wallet with a memo, pays part of it back, and checks
-every balance. `KEEP=1` keeps the scratch directory; `PORT` changes the
-RPC port (default 18545).
-
-```sh
-e2e/devnet-tokens.sh
-```
-
-The same throwaway node, with tokens: the genesis wallet funds minting
-addresses `2/0` and `2/1`, mints `soot` and `ash` from them, pays them to
-a fresh wallet with memos, takes some back, refuses an overspend, and
-keeps minting soot of the same flavor from `2/0` with no top-up, sends
-included. The fresh wallet mints a `soot` of its own, a different flavor.
-Checks every balance on the way. `KEEP=1` and `PORT` (default
-18546) as above.
-
-```sh
-e2e/devnet-counterparty.sh
-```
-
-The same throwaway node, checking that `history` names the other side:
-the genesis wallet pays a fresh wallet, which pays part of it back, and
-each side's newest item, pending and then confirmed, is `from` or `to`
-the other's tracking address. `KEEP=1` and `PORT` (default 18547) as
-above.

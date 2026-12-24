@@ -1060,26 +1060,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "flame-node"
-version = "0.1.0"
-dependencies = [
- "decaf448",
- "deflagation",
- "deflagation-bft",
- "deflagation-noise",
- "deflagation-quic",
- "flame-btc",
- "flamechain",
- "flamed",
- "flamevm",
- "rand 0.10.4",
- "starsig",
- "tempfile",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
 name = "flamebench"
 version = "0.1.0"
 dependencies = [
@@ -1119,19 +1099,20 @@ version = "0.1.0"
 dependencies = [
  "clap 4.6.7",
  "decaf448",
+ "deflagation",
+ "deflagation-bft",
+ "deflagation-noise",
+ "deflagation-quic",
+ "flame-btc",
  "flamechain",
  "flamed-rpc",
  "flamekd",
  "flamepayments",
+ "flamestore",
  "flamevm",
- "hex",
- "jsonrpsee",
- "rand 0.8.8",
- "readerwriter",
- "redb",
+ "rand 0.10.4",
  "serde",
- "serde_json",
- "sha2 0.10.9",
+ "starsig",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -1181,6 +1162,30 @@ dependencies = [
  "rand_core 0.6.4",
  "thiserror 2.0.21",
  "zeroize",
+]
+
+[[package]]
+name = "flamestore"
+version = "0.1.0"
+dependencies = [
+ "decaf448",
+ "flamechain",
+ "flamed-rpc",
+ "flamekd",
+ "flamepayments",
+ "flamevm",
+ "hex",
+ "jsonrpsee",
+ "rand 0.8.8",
+ "readerwriter",
+ "redb",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml 0.8.23",
 ]
 
 [[package]]

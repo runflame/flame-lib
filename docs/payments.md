@@ -367,7 +367,7 @@ returns it with the output: `ScanEntry.note`, `UnspentEntry.note` and
 `HistoryContract.note` in `flamed-rpc`, base64 like the contract envelope. A
 `history` entry returns a spent output with the note it was created with, so
 a wallet can price a spend before it reaches the payment that created the
-output ([`flamed.md`](../flamed/flamed.md#history)). The node does not
+output ([`flamestore.md`](../flamestore/flamestore.md#history)). The node does not
 parse, check, or decrypt notes; it holds no keys.
 
 A node that prunes history and still answers `scan`, `unspent` or
@@ -376,7 +376,7 @@ follows it. Without the note the output can be found but not opened, and a
 wallet restoring from its seed cannot recover it.
 
 `flamed` rebuilds its indexes from its block archive at startup
-([`flamed.md`](../flamed/flamed.md#what-the-node-keeps-that-the-chain-forgets)),
+([`flamestore.md`](../flamestore/flamestore.md#what-the-node-keeps-that-the-chain-forgets)),
 so recording notes needs no migration of existing data directories.
 
 ## Privacy

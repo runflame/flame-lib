@@ -1,45 +1,27 @@
-//! `flamed`, the Flame node.
+//! `flamed`, the Flame node: its chain store (`flamestore`) run by Simplex BFT (deflagation's `deflagation-bft`) over
+//! deflagation links over QUIC, as a daemon (`flamed run`, module `daemon`) that one `flamed.toml` describes (module
+//! `config`). It serves wallets the store's JSON-RPC.
 //!
-//! One archival node. It opens a chain from a derived genesis, keeps the
-//! Utreexo forest that proves every unspent contract, indexes history by
-//! contract and by predicate, all in its database, archives every block it
-//! accepts, and answers wallets over JSON-RPC 2.0.
+//! With the feature `btc-embedded`, on by default, the node follows Bitcoin itself (module `bitcoin`): each Bitcoin
+//! block begins a BFT session of the seal chains' minters (module `sessions`), and its blocks carry the entries it
+//! dials (module `peering`); the layout of those entries is not settled, so the embedded Bitcoin node takes a reader
+//! for them, and the daemon gives it none. Without a Bitcoin node, the node has no sessions and only links.
 //!
-//! Everything that exists only because minting and consensus are not
-//! designed yet — genesis allocations and the interval minter — is behind
-//! the `devnet` feature. A build without it is an honest node: it can open
-//! and serve a chain, and it can make neither blocks nor funds.
+//! Blocks are flamechain blocks named by their flamechain id, minters sign with starsig (modules `flame`, `minters`);
+//! `flamestore` takes a block once it is final.
 //!
-//! The devnet items are gated `#[cfg(any(test, feature = "devnet"))]`, not
-//! on the feature alone, so this crate's own tests compile them under a
-//! plain `cargo test`. The binary is the one exception, and `main.rs` says
-//! why.
+//! Not there yet: a restart resumes BFT from genesis, Bitcoin reorgs leave the sessions already begun, a block's
+//! Bitcoin anchor is not checked, and peers are not weighed by what BFT sees of them (NW-7).
 
-pub mod cells;
-pub mod coins;
+#[cfg(feature = "btc-embedded")]
+pub mod bitcoin;
 pub mod config;
-pub mod db;
-pub mod genesis;
-pub mod history;
-pub mod index;
-pub mod indexer;
-mod inspect;
-#[cfg(any(test, feature = "devnet"))]
-pub mod minter;
-pub mod node;
-pub mod rpc;
-pub mod store;
-pub mod utxos;
+pub mod daemon;
+pub mod flame;
+pub mod minters;
+mod node;
+pub mod peering;
+pub mod sessions;
+pub mod snapshots;
 
-pub use coins::{BlockBytes, CoinBytes, Coins, Taken, TxBytes};
-pub use config::{ChainParamsFile, GenesisFile, NodeConfig};
-pub use indexer::{CoreBlock, CoreError, CoreIndexer, MockIndexer};
-pub use node::{Node, NodeError, ProofStatus, SharedNode, TipInfo, TxStatus};
-pub use rpc::{serve, FlamedRpc};
-pub use store::BlockStore;
-
-#[cfg(any(test, feature = "devnet"))]
-pub use minter::Minter;
-
-#[cfg(test)]
-mod tests;
+pub use node::{FullNode, Settings};

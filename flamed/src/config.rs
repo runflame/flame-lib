@@ -1,378 +1,454 @@
-//! The three files a node reads: the network definition, the derived
-//! genesis, and this node's own policy.
+//! `flamed.toml`: one node's local policy, in one file.
 //!
-//! `chainparams.toml` is the network: every node on it reads exactly these
-//! bytes. `genesis.json` is derived from that file once and read on every
-//! start. `flamed.toml` is one node's local policy and reaches no consensus
-//! value at all.
+//! Its top-level keys are the store's ([`flamestore::NodeConfig`]): where the data lives, where wallets' JSON-RPC
+//! listens, the fee floor, checkpoints. `[links]` is how the node links to others, and `[bitcoin]`, if there, the
+//! Bitcoin peer its own Bitcoin node follows. Each section refuses keys it does not know.
 //!
-//! Byte-shaped fields are spelled with `flamed_rpc`'s newtypes, so a
-//! predicate an operator copies between `genesis.json` and an RPC reply is
-//! the same string in both places.
+//! The node's two secrets are not in it: they live in the data directory, made on first start and kept
+//! ([`Config::settings`]).
 
 use std::fs;
 use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use flamechain::{BlockLimits, ChainParams, StorageParams};
-use flamed_rpc::{BlockId, ContractEnvelope, ContractId, PredicatePoint};
-use flamekd::Network;
-use serde::{Deserialize, Serialize};
+use deflagation::{Addresses, Contact};
+use deflagation_bft::timeout::{FILTERS, Filter};
+use flamestore::NodeConfig;
+use serde::Deserialize;
 
-/// Emits the two shapes of one upstream parameter block from a single field
-/// list: the optional form a network definition states changes in, and the
-/// complete form `genesis.json` records.
-///
-/// One list, so a parameter added upstream cannot reach one file and miss the
-/// other — and if upstream renames a field, this stops compiling, which is
-/// the point.
-macro_rules! params {
-    ($config:ident, $section:ident, $target:ident, { $($field:ident : $ty:ty),* $(,)? }) => {
-        /// Every field optional: a network states only what it changes.
-        #[derive(Clone, Copy, Debug, Default, Deserialize)]
-        #[serde(deny_unknown_fields)]
-        pub struct $config {
-            $(
-                /// Overrides the upstream default.
-                #[serde(default)]
-                pub $field: Option<$ty>,
-            )*
+use crate::Settings;
+use crate::peering::{load_or_create_secret, parse_trusted};
+use crate::snapshots;
+
+/// The timeout filter a node uses when its file names none: the fixed timeout every node had before filtering.
+pub const DEFAULT_FILTER: &str = "fixed";
+
+/// A node's `flamed.toml`, read.
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// The store's part: the file's top-level keys.
+    pub store: NodeConfig,
+    /// `[links]`.
+    pub links: Links,
+    /// `[bitcoin]`: none if the file has no such section, and then the node has no Bitcoin node and no sessions.
+    #[cfg(feature = "btc-embedded")]
+    pub bitcoin: Option<Bitcoin>,
+}
+
+/// `[links]`: how the node links to others.
+#[derive(Debug, Clone)]
+pub struct Links {
+    /// The socket it links over, `listen`.
+    pub listen: SocketAddr,
+    /// Where others reach it, `advertise`: at most one IPv4 and one IPv6 address. None if the list is empty or
+    /// absent: then the socket's address, unless bound to all interfaces ([`Settings::advertise`]).
+    pub advertise: Option<Addresses>,
+    /// Its operator's other nodes and the nodes it trusts, `trusted`: `<link key hex>@<address>[,<address>]` each.
+    pub trusted: Vec<Contact>,
+    /// How it sets its timeout, `filter`: a name from [`FILTERS`], [`DEFAULT_FILTER`] if absent.
+    pub filter: Filter,
+    /// How far apart the finalized blocks it serves snapshots of are, `snapshot_every`; [`snapshots::EVERY`] if
+    /// absent.
+    pub snapshot_every: u64,
+    /// Whether, at genesis, it starts from a peer's snapshot, `from_snapshot`; no if absent.
+    pub from_snapshot: bool,
+}
+
+/// `[bitcoin]`: the Bitcoin peer the node's own Bitcoin node follows.
+#[cfg(feature = "btc-embedded")]
+#[derive(Debug, Clone)]
+pub struct Bitcoin {
+    /// `network`: `bitcoin`, `testnet`, `testnet4`, `signet` or `regtest`.
+    pub network: flame_btc::bitcoin::Network,
+    /// `peer`: where the peer listens for Bitcoin P2P.
+    pub peer: SocketAddr,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLinks {
+    listen: SocketAddr,
+    #[serde(default)]
+    advertise: Vec<SocketAddr>,
+    #[serde(default)]
+    trusted: Vec<String>,
+    #[serde(default)]
+    filter: Option<String>,
+    #[serde(default)]
+    snapshot_every: Option<u64>,
+    #[serde(default)]
+    from_snapshot: bool,
+}
+
+#[cfg(feature = "btc-embedded")]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBitcoin {
+    network: String,
+    peer: SocketAddr,
+}
+
+/// Where in the data directory the node keeps its link key secret.
+pub const LINK_KEY_FILE: &str = "link.key";
+/// Where in the data directory the node keeps its BFT secret.
+pub const MINTER_KEY_FILE: &str = "minter.key";
+
+impl Config {
+    /// Reads one from disk.
+    ///
+    /// # Errors
+    ///
+    /// If the file does not read, or says something this node does not take.
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        let text = fs::read_to_string(path).map_err(|source| ConfigError::Read {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        Self::parse(&text)
+    }
+
+    /// Reads one from the text of a file.
+    ///
+    /// # Errors
+    ///
+    /// If it says something this node does not take.
+    pub fn parse(text: &str) -> Result<Self, ConfigError> {
+        let mut table: toml::Table = toml::from_str(text)?;
+        let links = table.remove("links").ok_or(ConfigError::NoLinks)?;
+        #[cfg(feature = "btc-embedded")]
+        let bitcoin = table
+            .remove("bitcoin")
+            .map(|bitcoin| {
+                bitcoin
+                    .try_into()
+                    .map_err(ConfigError::from)
+                    .and_then(Bitcoin::read)
+            })
+            .transpose()?;
+        #[cfg(not(feature = "btc-embedded"))]
+        if table.contains_key("bitcoin") {
+            return Err(ConfigError::NoBitcoinNode);
         }
+        Ok(Self {
+            store: NodeConfig::from_table(table)?,
+            links: Links::read(links.try_into()?)?,
+            #[cfg(feature = "btc-embedded")]
+            bitcoin,
+        })
+    }
 
-        impl $config {
-            /// Fills every unset field from the upstream `Default`.
-            pub fn resolve(&self) -> $target {
-                let defaults = $target::default();
-                $target { $($field: self.$field.unwrap_or(defaults.$field),)* }
+    /// How the node runs: its links as the file says, and its two secrets from the data directory, each made and
+    /// written there, readable by its owner alone, if it is not there yet.
+    ///
+    /// # Errors
+    ///
+    /// If a secret does not read, or cannot be written.
+    pub fn settings(&self) -> io::Result<Settings> {
+        let links = &self.links;
+        Ok(Settings {
+            listen: links.listen,
+            advertise: links.advertise,
+            trusted: links.trusted.clone(),
+            secret: Some(load_or_create_secret(&self.link_key_path())?),
+            minter: Some(load_or_create_secret(&self.minter_key_path())?),
+            filter: links.filter,
+            snapshot_every: links.snapshot_every,
+            from_snapshot: links.from_snapshot,
+        })
+    }
+
+    /// Where the node keeps its link key secret.
+    #[must_use]
+    pub fn link_key_path(&self) -> PathBuf {
+        self.store.data_dir.join(LINK_KEY_FILE)
+    }
+
+    /// Where the node keeps its BFT secret.
+    #[must_use]
+    pub fn minter_key_path(&self) -> PathBuf {
+        self.store.data_dir.join(MINTER_KEY_FILE)
+    }
+}
+
+impl Links {
+    fn read(raw: RawLinks) -> Result<Self, ConfigError> {
+        let mut advertise = Addresses::NONE;
+        for address in raw.advertise {
+            let one = Addresses::from(address);
+            if (one.v4.is_some() && advertise.v4.is_some())
+                || (one.v6.is_some() && advertise.v6.is_some())
+            {
+                return Err(ConfigError::Advertise(address));
+            }
+            advertise.v4 = advertise.v4.or(one.v4);
+            advertise.v6 = advertise.v6.or(one.v6);
+        }
+        let mut trusted = Vec::with_capacity(raw.trusted.len());
+        for (index, entry) in raw.trusted.iter().enumerate() {
+            match parse_trusted(entry) {
+                Ok(contacts) if contacts.len() == 1 => trusted.extend(contacts),
+                Ok(_) => {
+                    return Err(ConfigError::Trusted {
+                        index,
+                        reason: "not one `<key>@<address>[,<address>]`",
+                    });
+                }
+                Err(error) => {
+                    return Err(ConfigError::Trusted {
+                        index,
+                        reason: error.reason,
+                    });
+                }
             }
         }
-
-        /// Every field present: `genesis.json` records the parameters in
-        /// full, so a node never inherits the defaults of whichever build
-        /// happens to read it.
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-        #[serde(deny_unknown_fields)]
-        pub struct $section {
-            $(
-                /// As recorded at genesis.
-                pub $field: $ty,
-            )*
+        let name = raw.filter.as_deref().unwrap_or(DEFAULT_FILTER);
+        let filter = FILTERS
+            .iter()
+            .find(|(known, _)| *known == name)
+            .map(|&(_, filter)| filter)
+            .ok_or_else(|| ConfigError::Filter(name.to_owned()))?;
+        let snapshot_every = raw.snapshot_every.unwrap_or(snapshots::EVERY);
+        if snapshot_every == 0 {
+            return Err(ConfigError::SnapshotEvery);
         }
-
-        impl From<$target> for $section {
-            fn from(params: $target) -> Self {
-                Self { $($field: params.$field,)* }
-            }
-        }
-
-        impl $section {
-            /// The upstream form of these parameters.
-            pub fn resolve(&self) -> $target {
-                $target { $($field: self.$field,)* }
-            }
-        }
-    };
-}
-
-params!(StorageConfig, StorageSection, StorageParams, {
-    unit_bytes: u64,
-    initial_pool_units: u64,
-    lease_duration_blocks: u64,
-    issued_units_per_block: u64,
-    minimum_lease_units: u64,
-    minimum_remaining_units: u64,
-    lease_record_bytes: u64,
-    initial_price_sparks_per_unit: u64,
-});
-
-params!(LimitsConfig, LimitsSection, BlockLimits, {
-    max_transactions: usize,
-    max_witness_bytes: usize,
-    max_transaction_script_bytes: usize,
-    max_script_bytes: usize,
-    max_transaction_gas: u64,
-    max_gas_credit: u64,
-    max_external_gas: u64,
-    max_internal_gas: u64,
-    max_multiplications_per_transaction: usize,
-    max_multiplications: usize,
-    max_messages: usize,
-    max_proofs_per_transaction: usize,
-    max_proof_depth: usize,
-});
-
-/// Which network's address encoding an allocation is written in.
-///
-/// `flamekd::Network` carries no serde, and a config file needs a name for
-/// it. There is no devnet HRP: a private network writes testnet addresses.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum NetworkName {
-    /// Receiving addresses composed of `t1…` and `i1…` components.
-    #[default]
-    Testnet,
-    /// Receiving addresses composed of `f1…` and `e1…` components.
-    Mainnet,
-}
-
-impl From<NetworkName> for Network {
-    fn from(name: NetworkName) -> Self {
-        match name {
-            NetworkName::Testnet => Network::Testnet,
-            NetworkName::Mainnet => Network::Mainnet,
-        }
+        Ok(Self {
+            listen: raw.listen,
+            advertise: (!advertise.is_empty()).then_some(advertise),
+            trusted,
+            filter,
+            snapshot_every,
+            from_snapshot: raw.from_snapshot,
+        })
     }
 }
 
-/// `chainparams.toml`: the network definition.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ChainParamsFile {
-    /// The Flame protocol version. Only 1 exists.
-    pub version: u32,
-    /// The network an `address` allocation is read with.
-    #[serde(default)]
-    pub network: NetworkName,
-    /// Storage parameters, where they differ from upstream.
-    #[serde(default)]
-    pub storage: StorageConfig,
-    /// Block limits, where they differ from upstream.
-    #[serde(default)]
-    pub limits: LimitsConfig,
-    /// Devnet only: who holds what at height zero.
-    #[serde(default)]
-    pub genesis: Vec<GenesisSpec>,
-}
-
-impl ChainParamsFile {
-    /// Reads one from disk.
-    pub fn load(path: &Path) -> Result<Self, ConfigError> {
-        Ok(toml::from_str(&read(path)?)?)
-    }
-
-    /// The upstream parameters this file describes.
-    pub fn params(&self) -> ChainParams {
-        ChainParams {
-            version: self.version,
-            storage: self.storage.resolve(),
-            limits: self.limits.resolve(),
-        }
+#[cfg(feature = "btc-embedded")]
+impl Bitcoin {
+    fn read(raw: RawBitcoin) -> Result<Self, ConfigError> {
+        Ok(Self {
+            network: raw
+                .network
+                .parse()
+                .map_err(|_| ConfigError::BitcoinNetwork(raw.network))?,
+            peer: raw.peer,
+        })
     }
 }
 
-/// One allocation: exactly one of `address` and `predicate` names the holder.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GenesisSpec {
-    /// A bech32f receiving address, in the file's network.
-    #[serde(default)]
-    pub address: Option<String>,
-    /// A predicate point, for a holder with no address to print.
-    #[serde(default)]
-    pub predicate: Option<PredicatePoint>,
-    /// How much this holder starts with.
-    pub qty_sparks: u64,
-}
-
-/// The `chain` section of `genesis.json`: the parameters, in full.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ChainSection {
-    /// The Flame protocol version.
-    pub version: u32,
-    /// The network whose addresses the node reads, as `chainparams.toml`
-    /// named it. Not a chain parameter, so not in the genesis hash; absent
-    /// from a `genesis.json` written before it was recorded, which reads as
-    /// testnet, the same default `chainparams.toml` has.
-    #[serde(default)]
-    pub network: NetworkName,
-    /// Storage parameters, every field written out.
-    pub storage: StorageSection,
-    /// Block limits, every field written out.
-    pub limits: LimitsSection,
-}
-
-impl ChainSection {
-    /// Records these parameters, and the network they were derived for.
-    pub fn new(params: ChainParams, network: NetworkName) -> Self {
-        Self {
-            version: params.version,
-            network,
-            storage: params.storage.into(),
-            limits: params.limits.into(),
-        }
-    }
-
-    /// The upstream parameters this section records.
-    pub fn params(&self) -> ChainParams {
-        ChainParams {
-            version: self.version,
-            storage: self.storage.resolve(),
-            limits: self.limits.resolve(),
-        }
-    }
-}
-
-/// `genesis.json`: what `flamed genesis` derived, and what `flamed run`
-/// rebuilds the chain from.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GenesisFile {
-    /// The genesis block's hash. A node that derives a different one refuses
-    /// to start.
-    pub genesis_hash: BlockId,
-    /// The parameters the chain was built with.
-    pub chain: ChainSection,
-    /// The allocations, in the order the network definition listed them.
-    pub contracts: Vec<GenesisContract>,
-}
-
-impl GenesisFile {
-    /// Reads one from disk.
-    pub fn load(path: &Path) -> Result<Self, ConfigError> {
-        Ok(serde_json::from_str(&read(path)?)?)
-    }
-}
-
-/// One allocation, as recorded.
-///
-/// The bytes are here because a genesis contract appears in no effect log and
-/// the chain keeps only roots, so this file is the only place it exists. The
-/// other fields are what an operator reads to learn who holds the supply, and
-/// `Node::open` checks every one of them against the bytes.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GenesisContract {
-    /// Its position in the network definition.
-    pub index: u64,
-    /// The contract id, which is the hash of the bytes below.
-    pub id: ContractId,
-    /// The anchor, derived from the index.
-    #[serde(with = "flamed_rpc::codec::hex")]
-    pub anchor: [u8; 32],
-    /// The predicate that locks it, resolved from whichever form named it.
-    pub predicate: PredicatePoint,
-    /// How much it holds.
-    pub qty_sparks: u64,
-    /// The contract itself.
-    pub bytes: ContractEnvelope,
-}
-
-/// `flamed.toml`: one node's local policy.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NodeConfig {
-    /// Where `blocks.bin` lives.
-    pub data_dir: PathBuf,
-    /// Where `genesis.json` lives; `<data_dir>/genesis.json` by default.
-    #[serde(default)]
-    pub genesis: Option<PathBuf>,
-    /// Where the JSON-RPC server listens.
-    pub rpc_bind: SocketAddr,
-    /// Devnet only: how often the minter mints. Zero is refused rather
-    /// than read as "never" or as "as fast as this node can".
-    #[serde(default = "default_block_interval_secs")]
-    pub block_interval_secs: u64,
-    /// The fee this node's mempool will not go below.
-    #[serde(default)]
-    pub minimum_fee: u64,
-    /// Where the mock core indexer keeps its table;
-    /// `<data_dir>/indexer` by default. Kept apart from `blocks.bin` on
-    /// purpose: it stands in for a separate service.
-    #[serde(default)]
-    pub indexer_dir: Option<PathBuf>,
-    /// How many blocks apart the chain's state is checkpointed in the database. Opening replays the blocks since the
-    /// last checkpoint, so this bounds that; each checkpoint writes the actors touched since the one before.
-    #[serde(default = "default_checkpoint_blocks")]
-    pub checkpoint_blocks: u64,
-}
-
-fn default_block_interval_secs() -> u64 {
-    15
-}
-
-fn default_checkpoint_blocks() -> u64 {
-    1_000
-}
-
-impl NodeConfig {
-    /// Reads one from disk.
-    pub fn load(path: &Path) -> Result<Self, ConfigError> {
-        let config: NodeConfig = toml::from_str(&read(path)?)?;
-        if config.block_interval_secs == 0 {
-            return Err(ConfigError::BlockInterval);
-        }
-        if config.checkpoint_blocks == 0 {
-            return Err(ConfigError::CheckpointBlocks);
-        }
-        Ok(config)
-    }
-
-    /// How often this node mints.
-    pub fn block_interval(&self) -> std::time::Duration {
-        std::time::Duration::from_secs(self.block_interval_secs)
-    }
-
-    /// Where this node reads its genesis from.
-    pub fn genesis_path(&self) -> PathBuf {
-        self.genesis
-            .clone()
-            .unwrap_or_else(|| self.data_dir.join("genesis.json"))
-    }
-
-    /// Where the mock core indexer keeps its table.
-    pub fn indexer_dir(&self) -> PathBuf {
-        self.indexer_dir
-            .clone()
-            .unwrap_or_else(|| self.data_dir.join("indexer"))
-    }
-
-    /// Where this node keeps its database: the indexes, the unspent set and its forests, and checkpoints of the
-    /// chain's state.
-    pub fn db_path(&self) -> PathBuf {
-        self.data_dir.join("node.redb")
-    }
-
-    /// Where this node archives blocks.
-    pub fn blocks_path(&self) -> PathBuf {
-        self.data_dir.join("blocks.bin")
-    }
-
-    /// Where this node keeps the snapshot it opens from, if it opens from one rather than from genesis.
-    pub fn snapshot_path(&self) -> PathBuf {
-        self.data_dir.join("snapshot.bin")
-    }
-}
-
-fn read(path: &Path) -> Result<String, ConfigError> {
-    fs::read_to_string(path).map_err(|source| ConfigError::Read {
-        path: path.to_path_buf(),
-        source,
-    })
-}
-
-/// A configuration file could not be read.
+/// A `flamed.toml` this node does not take.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     /// The file itself.
     #[error("cannot read {path}: {source}")]
     Read {
-        /// The file that could not be read.
+        /// The file.
         path: PathBuf,
         /// Why.
         source: io::Error,
     },
-    /// Its TOML.
+    /// Its TOML, or a key a section does not know.
     #[error(transparent)]
     Toml(#[from] toml::de::Error),
-    /// Its JSON.
+    /// The store's part.
     #[error(transparent)]
-    Json(#[from] serde_json::Error),
-    /// A block interval of zero, which is not a way to say anything.
-    #[error("block_interval_secs must be at least 1; omit it for the default")]
-    BlockInterval,
-    /// Checkpoints zero blocks apart.
-    #[error("checkpoint_blocks must be at least 1; omit it for the default")]
-    CheckpointBlocks,
+    Store(#[from] flamestore::config::ConfigError),
+    /// No `[links]`.
+    #[error("[links] is missing: a node needs at least `listen`")]
+    NoLinks,
+    /// A second address of one family.
+    #[error(
+        "[links] advertise: {0} is a second address of its family; give at most one IPv4 and one IPv6"
+    )]
+    Advertise(SocketAddr),
+    /// A trusted node it cannot read.
+    #[error("[links] trusted, entry {index} (from 0): {reason}")]
+    Trusted {
+        /// Its place in the list.
+        index: usize,
+        /// What is wrong with it.
+        reason: &'static str,
+    },
+    /// A filter of no such name.
+    #[error("[links] filter: no filter {0:?}; the filters are {names}", names = filter_names())]
+    Filter(String),
+    /// Snapshots zero blocks apart.
+    #[error("[links] snapshot_every must be at least 1; omit it for the default")]
+    SnapshotEvery,
+    /// A Bitcoin network of no such name.
+    #[error(
+        "[bitcoin] network: no network {0:?}; the networks are bitcoin, testnet, testnet4, signet, regtest"
+    )]
+    BitcoinNetwork(String),
+    /// `[bitcoin]` in a build with no Bitcoin node.
+    #[error("[bitcoin]: this flamed is built without its Bitcoin node (feature `btc-embedded`)")]
+    NoBitcoinNode,
+}
+
+fn filter_names() -> String {
+    FILTERS
+        .iter()
+        .map(|(name, _)| *name)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KEY: &str = "0101010101010101010101010101010101010101010101010101010101010101";
+
+    fn minimal() -> String {
+        "data_dir = \"./data\"\nrpc_bind = \"127.0.0.1:8545\"\n\n[links]\nlisten = \"[::]:7740\"\n"
+            .to_owned()
+    }
+
+    #[test]
+    fn a_minimal_file_takes_the_defaults() {
+        let config = Config::parse(&minimal()).unwrap();
+        assert_eq!(config.store.data_dir, PathBuf::from("./data"));
+        assert_eq!(config.store.rpc_bind, "127.0.0.1:8545".parse().unwrap());
+        assert_eq!(config.links.listen, "[::]:7740".parse().unwrap());
+        assert_eq!(config.links.advertise, None);
+        assert!(config.links.trusted.is_empty());
+        assert_eq!(config.links.filter, FILTERS[0].1);
+        assert_eq!(config.links.snapshot_every, snapshots::EVERY);
+        assert!(!config.links.from_snapshot);
+        #[cfg(feature = "btc-embedded")]
+        assert!(config.bitcoin.is_none());
+    }
+
+    #[test]
+    fn a_full_file_reads_every_section() {
+        let text = format!(
+            "data_dir = \"/var/lib/flamed\"\ngenesis = \"/etc/flamed/genesis.json\"\nrpc_bind = \"127.0.0.1:8545\"\n\
+             minimum_fee = 7\ncheckpoint_blocks = 10\n\n\
+             [links]\nlisten = \"0.0.0.0:7740\"\nadvertise = [\"203.0.113.1:7740\", \"[2001:db8::1]:7740\"]\n\
+             trusted = [\"{KEY}@10.0.0.1:1\", \"{KEY}@[::1]:2,10.0.0.1:1\"]\nfilter = \"box32\"\n\
+             snapshot_every = 12\nfrom_snapshot = true\n\n\
+             [bitcoin]\nnetwork = \"testnet4\"\npeer = \"127.0.0.1:48333\"\n"
+        );
+        #[cfg(not(feature = "btc-embedded"))]
+        let text = text.split("[bitcoin]").next().unwrap().to_owned();
+        let config = Config::parse(&text).unwrap();
+        assert_eq!(config.store.minimum_fee, 7);
+        assert_eq!(config.store.checkpoint_blocks, 10);
+        assert_eq!(
+            config.store.genesis_path(),
+            PathBuf::from("/etc/flamed/genesis.json")
+        );
+        assert_eq!(
+            config.links.advertise,
+            Some(Addresses {
+                v4: Some("203.0.113.1:7740".parse().unwrap()),
+                v6: Some("[2001:db8::1]:7740".parse().unwrap()),
+            })
+        );
+        assert_eq!(config.links.trusted.len(), 2);
+        assert_eq!(config.links.trusted[0].key, [1; 32]);
+        assert_eq!(
+            config.links.trusted[1].addresses,
+            Addresses {
+                v4: Some("10.0.0.1:1".parse().unwrap()),
+                v6: Some("[::1]:2".parse().unwrap()),
+            }
+        );
+        assert_eq!(config.links.filter, FILTERS[2].1);
+        assert_eq!(config.links.snapshot_every, 12);
+        assert!(config.links.from_snapshot);
+        #[cfg(feature = "btc-embedded")]
+        {
+            let bitcoin = config.bitcoin.unwrap();
+            assert_eq!(bitcoin.network, flame_btc::bitcoin::Network::Testnet4);
+            assert_eq!(bitcoin.peer, "127.0.0.1:48333".parse().unwrap());
+        }
+    }
+
+    #[test]
+    fn unknown_keys_are_refused_in_every_section() {
+        for text in [
+            minimal().replace("[links]", "block_interval_secs = 5\n\n[links]"),
+            format!("{}listen_too = 1\n", minimal()),
+            format!(
+                "{}\n[bitcoin]\nnetwork = \"regtest\"\npeer = \"127.0.0.1:1\"\nrpc = 1\n",
+                minimal()
+            ),
+            format!("{}\n[control]\nbind = \"127.0.0.1:1\"\n", minimal()),
+        ] {
+            assert!(Config::parse(&text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_file_without_links_is_refused() {
+        let text = "data_dir = \"./data\"\nrpc_bind = \"127.0.0.1:8545\"\n";
+        assert!(matches!(Config::parse(text), Err(ConfigError::NoLinks)));
+    }
+
+    #[test]
+    fn at_most_one_address_of_each_family_is_advertised() {
+        let text =
+            minimal() + "advertise = [\"203.0.113.1:1\", \"[2001:db8::1]:1\", \"203.0.113.2:1\"]\n";
+        assert!(matches!(
+            Config::parse(&text),
+            Err(ConfigError::Advertise(address)) if address == "203.0.113.2:1".parse().unwrap()
+        ));
+    }
+
+    #[test]
+    fn a_bad_trusted_entry_is_named_by_its_place() {
+        for (entry, index) in [
+            (format!("[\"{KEY}@10.0.0.1:1\", \"nokey\"]"), 1),
+            (format!("[\"{KEY}@nowhere\"]"), 0),
+            (format!("[\"{KEY}@10.0.0.1:1\\n{KEY}@10.0.0.2:1\"]"), 0),
+            ("[\"\"]".to_owned(), 0),
+        ] {
+            let text = format!("{}trusted = {entry}\n", minimal());
+            assert!(
+                matches!(Config::parse(&text), Err(ConfigError::Trusted { index: got, .. }) if got == index),
+                "{entry}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_filter_must_be_one_of_the_list() {
+        let text = minimal() + "filter = \"box17\"\n";
+        let error = Config::parse(&text).unwrap_err();
+        assert!(matches!(&error, ConfigError::Filter(name) if name == "box17"));
+        assert!(error.to_string().contains("box32"), "{error}");
+    }
+
+    #[test]
+    fn snapshots_zero_blocks_apart_are_refused() {
+        let text = minimal() + "snapshot_every = 0\n";
+        assert!(matches!(
+            Config::parse(&text),
+            Err(ConfigError::SnapshotEvery)
+        ));
+    }
+
+    #[cfg(feature = "btc-embedded")]
+    #[test]
+    fn an_unknown_bitcoin_network_is_refused() {
+        let text = minimal() + "\n[bitcoin]\nnetwork = \"mainnet\"\npeer = \"127.0.0.1:8333\"\n";
+        assert!(matches!(
+            Config::parse(&text),
+            Err(ConfigError::BitcoinNetwork(name)) if name == "mainnet"
+        ));
+    }
+
+    #[test]
+    fn the_secrets_are_made_once_and_kept_in_the_data_directory() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let text = minimal().replace("./data", &dir.path().join("data").display().to_string());
+        let config = Config::parse(&text).unwrap();
+        let first = config.settings().unwrap();
+        let again = config.settings().unwrap();
+        assert_eq!(first.secret, again.secret);
+        assert_eq!(first.minter, again.minter);
+        assert!(config.link_key_path().exists());
+        assert!(config.minter_key_path().exists());
+    }
 }

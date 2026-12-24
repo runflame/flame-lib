@@ -9,7 +9,7 @@
 //! message, and checks each part as it comes ([`Taking`], `flamechain::parts`).
 //!
 //! A node started from a snapshot lacks the coins below it. Once live, it walks a peer's coin set in id order a
-//! message at a time ([`Message::AskCoins`], [`Message::Coins`]); `flamed` proves each coin at its own tip.
+//! message at a time ([`Message::AskCoins`], [`Message::Coins`]); `flamestore` proves each coin at its own tip.
 //!
 //! The traffic is the node's, not BFT's: messages of types of their own, [`REQUEST`], [`OFFER`], [`ASK`],
 //! [`PARTS`], [`ASK_COINS`] and [`COINS`], on BFT's `BULK` channel.
@@ -23,7 +23,7 @@ use std::sync::Arc;
 use deflagation_bft::chain::{GENESIS, Header, Id, MAX_MESSAGE, Root};
 use flamechain::parts::{ActorKey, Restoring, StateParts, Wanted};
 use flamechain::{BlockHeader, ChainParams};
-use flamed::Coins;
+use flamestore::Coins;
 
 /// How far apart the finalized blocks a node keeps snapshots of are, by height.
 pub const EVERY: u64 = 144;
@@ -283,7 +283,7 @@ pub struct Taking {
     restoring: Restoring,
 }
 
-/// A snapshot taken: what BFT starts from, and what `flamed` installs.
+/// A snapshot taken: what BFT starts from, and what `flamestore` installs.
 #[derive(Debug, Clone)]
 pub struct Fetched {
     /// Where BFT starts.
@@ -604,7 +604,7 @@ struct Kept {
 pub struct Served {
     every: u64,
     kept: VecDeque<Kept>,
-    /// Headers below its `flamed`'s first block, from the snapshot it started from.
+    /// Headers below its `flamestore`'s first block, from the snapshot it started from.
     known: BTreeMap<u64, BlockHeader>,
 }
 
@@ -630,7 +630,7 @@ impl Served {
         height > 0 && height.is_multiple_of(self.every)
     }
 
-    /// Takes the headers of the snapshot it started from, for those its `flamed` lacks.
+    /// Takes the headers of the snapshot it started from, for those its `flamestore` lacks.
     pub fn seed(&mut self, lower: Vec<BlockHeader>) {
         self.known
             .extend(lower.into_iter().map(|header| (header.height, header)));
@@ -852,17 +852,17 @@ mod tests {
         });
         let coins = Message::Coins(Coins {
             height: 9,
-            coins: vec![flamed::CoinBytes {
+            coins: vec![flamestore::CoinBytes {
                 contract: vec![1, 2],
                 proof: vec![3],
                 origin: Some(0),
             }],
-            txs: vec![flamed::TxBytes {
+            txs: vec![flamestore::TxBytes {
                 block: 0,
                 origin: vec![4],
                 sender: Some(vec![6]),
             }],
-            blocks: vec![flamed::BlockBytes {
+            blocks: vec![flamestore::BlockBytes {
                 header: vec![5],
                 proof: Vec::new(),
             }],
@@ -1281,7 +1281,7 @@ mod tests {
     #[test]
     fn a_server_started_from_a_snapshot_takes_the_headers_below_from_it() {
         let (headers, states) = sessions();
-        // Its `flamed` holds blocks from 5 on; it started from 4, its offer from 2.
+        // Its `flamestore` holds blocks from 5 on; it started from 4, its offer from 2.
         let below = |height: u64| {
             (height >= 5)
                 .then(|| headers.get(usize::try_from(height).ok()?).cloned())
