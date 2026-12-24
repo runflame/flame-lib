@@ -5,7 +5,7 @@
 //! with that core block's time, or its parent's if that is later; the time
 //! is then in the header, and the indexer is not asked again.
 //!
-//! `MockIndexer` is flamed's own implementation (flame-node's embedded
+//! `MockIndexer` is the store's own implementation (flamed's embedded
 //! Bitcoin node is another). There is no Bitcoin behind it:
 //! the hash it anchors to is `core_block_hash(height)`, as before, and the
 //! time is this machine's clock when it first saw that height. It keeps its

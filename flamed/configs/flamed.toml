@@ -1,10 +1,11 @@
-# One node's local policy. Neither the block interval nor the fee floor is
-# consensus: the block header carries no timestamp, and the fee floor is
-# this node's own opinion about what is worth relaying.
+# One node's local policy. None of it is consensus: the fee floor is this
+# node's own opinion about what is worth relaying.
+
+# The store's keys.
 data_dir = "./data"
 genesis = "./genesis.json"
+# Wallets' JSON-RPC.
 rpc_bind = "127.0.0.1:8545"
-block_interval_secs = 5
 minimum_fee = 0
 # Where the mock core indexer keeps the times of the core blocks it hands
 # out. Default: <data_dir>/indexer.
@@ -12,3 +13,31 @@ minimum_fee = 0
 # How many blocks apart the chain's state is checkpointed in the database.
 # Opening replays the blocks since the last checkpoint. Default: 1000.
 # checkpoint_blocks = 1000
+
+[links]
+# The UDP socket it links over (QUIC). "[::]:<port>" takes IPv4 and IPv6
+# alike on Linux and macOS.
+listen = "127.0.0.1:7740"
+# Where others reach it: at most one IPv4 and one IPv6 address. Default: the
+# socket's address, or none if it is bound to all interfaces; with none it
+# accepts no links and is reached through its peers.
+# advertise = ["203.0.113.1:7740", "[2001:db8::1]:7740"]
+# Its operator's other nodes and nodes it trusts, always dialed, never
+# dropped: "<link key hex>@<address>[,<address>]", the line `flamed run`
+# prints as its own link key.
+# trusted = []
+# How it sets its BFT timeout: fixed, box16, box32, box64, tri32, lean32,
+# patient32. Default: fixed.
+# filter = "fixed"
+# How many blocks apart the finalized blocks it serves snapshots of are.
+# Default: 144.
+# snapshot_every = 144
+# Whether a node at genesis starts from a peer's snapshot. Default: false.
+# from_snapshot = false
+
+# The Bitcoin peer its own Bitcoin node follows over P2P. Without this
+# section the node has no Bitcoin node, so no BFT sessions: it links and
+# serves, and makes no blocks.
+# [bitcoin]
+# network = "regtest"   # bitcoin, testnet, testnet4, signet, regtest
+# peer = "127.0.0.1:18444"

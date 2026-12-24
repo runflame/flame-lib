@@ -1,55 +1,43 @@
 [package]
 name = "flamed"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 license = "Apache-2.0"
-description = "The Flame node: an archival devnet node with a JSON-RPC 2.0 interface"
+description = "The Flame node: a daemon running its chain store over deflagation links, by Simplex BFT, following Bitcoin"
 readme = "flamed.md"
+publish = false
 
-[[bin]]
-name = "flamed"
-path = "src/main.rs"
+[features]
+default = ["btc-embedded"]
+# The node follows Bitcoin itself, over P2P, and anchors its blocks to what it sees.
+btc-embedded = ["dep:flame-btc"]
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
+deflagation = { path = "../deflagation" }
+deflagation-bft = { path = "../deflagation/bft" }
+deflagation-noise = { path = "../deflagation/noise" }
+deflagation-quic = { path = "../deflagation/quic" }
+decaf448 = { workspace = true }
+flame-btc = { path = "../flame-btc", optional = true }
 flamechain = { path = "../flamechain" }
-flamed-rpc = { path = "../flamed-rpc" }
+# For `flamed address`: the wallet's own derivation, so a genesis holder is exactly the address a wallet restored
+# from the same mnemonic shows first.
 flamekd = { path = "../flamekd" }
-# Devnet only, for `flamed address`: the wallet's own derivation, so the
-# genesis holder is exactly the address a wallet restored from the same
-# mnemonic shows first.
-flamepayments = { path = "../flamepayments", optional = true }
+flamepayments = { path = "../flamepayments" }
+# `devnet` until flamechain's genesis comes from somewhere other than allocations.
+flamestore = { path = "../flamestore", features = ["devnet"] }
 flamevm = { path = "../flamevm" }
-hex = "0.3"
-jsonrpsee = { version = "0.26", features = ["server"] }
-readerwriter = { path = "../readerwriter" }
+rand = { version = "0.10.4", default-features = false, features = ["std_rng", "sys_rng"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha2 = "0.10"
-redb = "5"
+starsig = { workspace = true }
 thiserror = "2"
-# `net` is named explicitly. `jsonrpsee-server` enables it anyway, so the
-# build would work without it today, but the IO driver this crate's own
-# runtime turns on must not depend on another crate's feature list.
-tokio = { version = "1.53.1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
 tokio-util = "0.7"
 toml = "0.8"
-zeroize = { version = "1", optional = true }
+zeroize = "1"
 
-# `flamechain` on purpose appears twice, the `flamepayments` pattern. The
-# dependency above, without features, is the one every consumer of this
-# library gets. This one adds `devnet` for the crate's own tests, which need
-# `devnet_genesis`: with resolver 2 a dev-dependency's features do not reach
-# the normal build, so nothing downstream gets a genesis constructor through
-# feature unification.
 [dev-dependencies]
-decaf448 = { workspace = true }
-flamechain = { path = "../flamechain", features = ["devnet"] }
-flamepayments = { path = "../flamepayments" }
-rand = "0.8"
+flame-btc = { path = "../flame-btc", features = ["generator"] }
+flamed-rpc = { path = "../flamed-rpc" }
 tempfile = "3"
-
-[features]
-# Everything a public chain gets from minting and consensus, and this devnet
-# fakes: genesis allocations, the interval minter, and `flamed address`.
-devnet = ["flamechain/devnet", "dep:flamepayments", "dep:zeroize"]

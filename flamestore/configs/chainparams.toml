@@ -31,9 +31,8 @@ network = "testnet"
 # of `address` and `predicate` names the holder; an operator writes the
 # address a wallet printed and never handles a wallet-internal value.
 #
-# The image (flamed/Dockerfile) keeps everything here but the address, which
-# it replaces with the first receiving address of the genesis mnemonic, so
-# keep exactly one allocation, named by `address`.
+# Keep exactly one allocation, named by `address`: tests pin the address it
+# allocates to.
 [[genesis]]
 address = "t15r70rtkk79qczc8q5shd9s7eegmpju6r7da8eq6uthjrrs22fejyg4n0re322wsrvpsdpqaq395lppuc72luayxhjg92rm55i1e3fm3ck5warqkw3s0xe7zf4ny0gfh68ed38rz0z3sfgudlt6tn04k0hfshxuvemstgjjh9zztne3z5t550gkc08jtv9yypdq"
 qty_sparks = 1000000000000000000

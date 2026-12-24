@@ -1,4 +1,4 @@
-//! What the node tests share: a `flamed` chain for each node on one genesis, how a node runs, waiting, and the
+//! What the node tests share: a `flamestore` chain for each node on one genesis, how a node runs, waiting, and the
 //! stand-in `TEST` entries that carry a node's contact on Bitcoin.
 
 #![allow(dead_code, reason = "each test uses its own part")]
@@ -12,9 +12,9 @@ use deflagation_bft::timeout::{Filter, START};
 use flame_btc::bitcoin::opcodes::all::OP_RETURN;
 use flame_btc::bitcoin::script::{Builder, PushBytes};
 use flame_btc::bitcoin::{Amount, Transaction, TxOut};
-use flame_node::Settings;
-use flamed::NodeConfig;
-use flamed::config::{ChainParamsFile, NetworkName};
+use flamed::Settings;
+use flamestore::NodeConfig;
+use flamestore::config::{ChainParamsFile, NetworkName};
 use tokio::time::{Instant, sleep};
 
 pub const PATIENCE: Duration = Duration::from_secs(30);
@@ -28,7 +28,7 @@ pub fn genesis(dir: &Path) -> PathBuf {
         limits: Default::default(),
         genesis: Vec::new(),
     };
-    flamed::genesis::write(&params, &path).expect("derive genesis.json");
+    flamestore::genesis::write(&params, &path).expect("derive genesis.json");
     path
 }
 
@@ -37,7 +37,6 @@ pub fn config(root: &Path, name: &str, genesis: &Path) -> NodeConfig {
         data_dir: root.join(name),
         genesis: Some(genesis.to_path_buf()),
         rpc_bind: "127.0.0.1:0".parse().expect("a literal address"),
-        block_interval_secs: 1,
         minimum_fee: 0,
         indexer_dir: None,
         checkpoint_blocks: 1_000,
@@ -57,7 +56,7 @@ pub fn settings(listen: SocketAddr, advertise: Option<Addresses>) -> Settings {
         secret: None,
         minter: None,
         filter: Filter::Fixed(START),
-        snapshot_every: flame_node::snapshots::EVERY,
+        snapshot_every: flamed::snapshots::EVERY,
         from_snapshot: false,
     }
 }

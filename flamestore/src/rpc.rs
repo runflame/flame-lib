@@ -18,7 +18,9 @@ use flamed_rpc::{
     TransactionsResult, TxId, TxStatusResult, UnspentResult, ValueEnvelope, MAX_PROOF_IDS,
     MAX_QUERY_BYTES, MAX_QUERY_GAS, MAX_SCAN_PREDICATES,
 };
-use jsonrpsee::server::{BatchRequestConfig, Server, ServerConfig, ServerHandle};
+/// What [`serve`] gives to stop the server with, kept: dropping its last clone stops it.
+pub use jsonrpsee::server::ServerHandle;
+use jsonrpsee::server::{BatchRequestConfig, Server, ServerConfig};
 
 use crate::cells::proof_bytes;
 use crate::inspect;

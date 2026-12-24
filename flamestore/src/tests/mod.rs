@@ -119,7 +119,6 @@ pub(crate) fn devnet<K: AccountKey>(dir: &Path, a: &Account<K>) -> (GenesisFile,
         data_dir: dir.to_path_buf(),
         genesis: Some(path),
         rpc_bind: "127.0.0.1:0".parse().expect("a literal socket address"),
-        block_interval_secs: 15,
         minimum_fee: 0,
         indexer_dir: None,
         checkpoint_blocks: 1_000,
@@ -275,7 +274,7 @@ mod store {
             panic!("a torn record is not a block");
         };
         // The offset is the record's own start, so truncating there is the
-        // recovery flamed.md documents.
+        // recovery flamestore.md documents.
         assert!(
             matches!(error, StoreError::Truncated { offset: 0 }),
             "expected a truncation at byte 0, got {error}"

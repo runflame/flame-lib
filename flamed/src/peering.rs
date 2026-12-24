@@ -202,23 +202,24 @@ pub fn load_trusted(path: &Path) -> io::Result<Vec<Contact>> {
     })
 }
 
-/// The node's link key secret, kept at `path`: read if the file is there, made and written (readable by its owner
-/// only) if not, so that the node keeps its link key across restarts and its operator's other nodes can trust it.
+/// A secret of the node of `N` bytes, kept at `path`: read if the file is there, made and written (readable by its
+/// owner only) if not, so that the node keeps its key across restarts: its link key (32 bytes), which its operator's
+/// other nodes trust, and its BFT key (56), which a seal chain names.
 ///
 /// # Errors
 ///
-/// If the file cannot be read or written, or does not hold 32 bytes.
-pub fn load_or_create_secret(path: &Path) -> io::Result<[u8; 32]> {
+/// If the file cannot be read or written, or does not hold `N` bytes.
+pub fn load_or_create_secret<const N: usize>(path: &Path) -> io::Result<[u8; N]> {
     match fs::read(path) {
         Ok(bytes) => bytes.try_into().map_err(|_| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("{}: a link key secret is 32 bytes", path.display()),
+                format!("{}: this secret is {N} bytes", path.display()),
             )
         }),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let mut rng: rand::rngs::StdRng = rand::make_rng();
-            let mut secret = [0; 32];
+            let mut secret = [0; N];
             rand::Rng::fill_bytes(&mut rng, &mut secret);
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent)?;
@@ -332,9 +333,9 @@ mod tests {
     fn a_secret_is_made_once_and_kept() {
         let dir = tempfile::TempDir::new().unwrap();
         let path = dir.path().join("node").join("link.key");
-        let made = load_or_create_secret(&path).unwrap();
+        let made: [u8; 32] = load_or_create_secret(&path).unwrap();
         assert_eq!(load_or_create_secret(&path).unwrap(), made);
         fs::write(&path, [0; 31]).unwrap();
-        assert!(load_or_create_secret(&path).is_err());
+        assert!(load_or_create_secret::<32>(&path).is_err());
     }
 }

@@ -193,13 +193,13 @@ pub fn run(scratch: &Path, alloc: &Counting) -> Result<Report, String> {
     })
 }
 
-/// A contract as the chain publishes it, as `flamed`'s `contract_bytes`
+/// A contract as the chain publishes it, as `flamestore`'s `contract_bytes`
 /// encodes it.
 pub fn contract_bytes(contract: &Contract) -> Result<Vec<u8>, CellError> {
     Ok(contract.to_envelope()?.encode())
 }
 
-/// A contract back from those bytes, as `flamed`'s `contract_from_bytes`
+/// A contract back from those bytes, as `flamestore`'s `contract_from_bytes`
 /// decodes it.
 pub fn contract_from_bytes(bytes: &[u8]) -> Result<Contract, CellError> {
     let mut gas = (bytes.len() as u64).saturating_mul(1024);

@@ -359,7 +359,7 @@ fn the_shipped_devnet_pays_account_a() {
     );
 }
 
-/// The genesis hash `flamed.md`'s recorded session quotes, pinned so the
+/// The genesis hash `flamestore.md`'s recorded session quotes, pinned so the
 /// doc cites a value the suite guards: a change to any consensus encoding,
 /// `FLAME_FLAVOR` included, fails here instead of silently dating the doc.
 #[test]
@@ -373,7 +373,7 @@ fn the_shipped_devnet_has_the_documented_genesis_hash() {
     assert_eq!(
         hex::encode(genesis.genesis_hash.0),
         "bc4c8866b32c58b8aa9e6893c20855729297d13227e11a1258d5ba80a394352c",
-        "update flamed.md's recorded session along with this value"
+        "update flamestore.md's recorded session along with this value"
     );
     let ids: Vec<_> = genesis
         .contracts

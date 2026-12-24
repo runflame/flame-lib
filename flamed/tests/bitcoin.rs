@@ -13,9 +13,9 @@ use common::{config, genesis, local, read_test_entries, settings, test_entry, un
 use deflagation::Addresses;
 use flame_btc::bitcoin::Network;
 use flame_btc::generator::{Generator, serve};
-use flame_node::FullNode;
-use flame_node::bitcoin::BitcoinLink;
-use flamed::{GenesisFile, Node};
+use flamed::FullNode;
+use flamed::bitcoin::BitcoinLink;
+use flamestore::{GenesisFile, Node};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;

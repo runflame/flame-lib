@@ -384,7 +384,7 @@ fn a_checkpoint_writes_over_the_last_what_the_chain_reads_back() {
 #[test]
 fn a_syncing_set_keeps_the_catchups_of_the_newest_blocks_only() {
     use crate::db::{Database, Write};
-    use crate::utxos::{MAX_LIFT, UtxoSet};
+    use crate::utxos::{UtxoSet, MAX_LIFT};
 
     let dir = TempDir::new().expect("temp dir");
     let db = crate::db::Redb::open(&dir.path().join("utxos.redb")).expect("a database");
