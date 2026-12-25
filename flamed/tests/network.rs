@@ -19,7 +19,7 @@ use flame_btc::bitcoin::opcodes::all::OP_RETURN;
 use flame_btc::bitcoin::script::{Builder, PushBytes};
 use flame_btc::bitcoin::{Amount, Network, OutPoint, Sequence, TxOut};
 use flame_btc::generator::{Generator, serve};
-use flame_btc::seal::KEY_VIEW;
+use flame_btc::seal::VIEW;
 use flamechain::{Block, BlockHash};
 use flamed::bitcoin::BitcoinLink;
 use flamed::minters::{Key, Signer};
@@ -52,9 +52,9 @@ const BURNED: u64 = 1_000_000;
 /// The Bitcoin height the minters' burns are confirmed at.
 const BURNED_AT: u32 = 4;
 
-/// The Bitcoin height the burns start at, as early as the minters' keys count: those of the group of a height are the
-/// keys as they stood [`KEY_VIEW`] blocks below it.
-const START: u32 = BURNED_AT + KEY_VIEW;
+/// The Bitcoin height the burns start at, as early as the minters count: those of the group of a height are the
+/// chains as they stood [`VIEW`] blocks below it.
+const START: u32 = BURNED_AT + VIEW;
 
 /// The Bitcoin height the generator mines to: the block that begins the group of [`START`], the first whose minters
 /// the burns make.

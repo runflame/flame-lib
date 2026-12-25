@@ -15,8 +15,8 @@
 //! outputs. [`p2p`] carries the node over one TCP peer; the node itself does no I/O.
 //!
 //! [`seal`] reads Flame's seal chains from the blocks the node connects: burns, seals of Flame blocks, BFT keys and
-//! peer addresses, the weight each Flame block gets, and the minters of each height. [`choice`] picks the Flame tip
-//! from those weights.
+//! peer addresses, the deadline of each height, the weight each Flame block gets, and the minters of each height.
+//! [`choice`] picks the Flame tip from those weights.
 
 pub mod chain;
 pub mod choice;
