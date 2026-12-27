@@ -63,6 +63,11 @@ clients, but still takes the store's lock, so no block append is torn.
 - A restart resumes BFT from genesis.
 - Bitcoin reorgs leave the sessions already begun.
 - A block's Bitcoin anchor is not checked.
+- The network's genesis Bitcoin height is not configured: the seal chains count
+  from Bitcoin height 0. Each height no block gets a majority of holds the seal
+  clock for six Bitcoin blocks, so on a long Bitcoin chain the clock trails far
+  behind and no seal comes too late.
+- Fork choice (flame-btc's `choice`) does not pick the node's chain; BFT does.
 - Peers are not weighed by what BFT sees of them (NW-7).
 - The Bitcoin source is the embedded node only.
 - On-chain entries are not read: their layout is not settled.

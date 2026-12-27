@@ -5,33 +5,39 @@
 //!
 //! - **Records.** An output whose script is `OP_RETURN`, then one direct push of 1 to 75 bytes: a four-byte selector,
 //!   its required fields, then extension bytes, ignored, as is anything after the push. `BURN` reward address (56
-//!   bytes), start height `S` (4), duration `D` (2); `SEAL` height (4), Flame block hash (32); `ID01` key (56), which is
-//!   also the key its node links with; `ADDR` IPv6 address (16, IPv4 mapped) and port (2), where the node takes calls.
+//!   bytes), start height `S` (4), duration `d` (2); `SEAL` height (4), Flame block hash (32); `ID01` key (56), which is
+//!   also the key its node links with; `ID00`, no fields, which clears it; `ADDR` IPv6 address (16, IPv4 mapped) and
+//!   port (2), where the node takes calls.
 //!   Numbers are little-endian. A push too short for its fields, or of another encoding, is no record.
 //! - **Replay** begins at Bitcoin height `G − `[`REPLAY`], `G` the genesis Flame block's target height; anything
 //!   earlier is ignored. A transaction is followed if it spends a chain's output or makes a well-formed burn; records
 //!   elsewhere are nothing.
-//! - **Burns.** Well formed if `D ≥ `[`MIN_DURATION`], its voting power `V = floor(B / D) ≥ 1` for the `B` satoshis
-//!   burned, and its last target `L = S + D − 1 ≤ `[`MAX_LAST`]. A burn confirmed at `b` votes at each target from
+//! - **Burns.** Well formed if `d ≥ `[`MIN_DURATION`], its voting power `V = floor(B / d) ≥ 1` for the `B` satoshis
+//!   burned, and its last target `L = S + d − 1 ≤ `[`MAX_LAST`]. A burn confirmed at `b` votes at each target from
 //!   `max(G + 1, S, b + `[`CONFIRMED`]`)` through `L`; the scheduled total of a target counts every well-formed burn
 //!   voting at it, whatever becomes of its chain.
 //! - **Chains.** A followed transaction merges the chains its inputs carry into the first one's (burns together, the
 //!   highest last sealed height, forfeiting the unused rights through it), adds its burns, a new chain starting at its
 //!   first output that is not `OP_RETURN`, then takes its seals, and carries the chain on to that output, or ends it if
-//!   there is none. After a block at `T`, a chain whose burns all ended by `T − `[`K`] retires: its output carries
-//!   nothing on.
+//!   there is none. A chain retires at the end of the block at the deadline of the latest last target of its burns: its
+//!   output carries nothing on.
 //! - **Seals.** A seal of target `H` is well formed if its output carries no value, `H ≥ 1`,
 //!   `H − 1 ≤ nLockTime < 500,000,000`, and some input's `nSequence` is not final. Seals of a transaction are taken
 //!   in output order; one at or below the chain's last sealed height is ignored. Any other advances it to `H`,
 //!   forfeiting the rights skipped and using up those at `H`: their power counts for the sealed block if the seal is
-//!   confirmed by `H + `[`K`], and for nothing later.
+//!   confirmed by the deadline of `H`, and for nothing later.
+//! - **Clock.** Each target `h` past genesis has one deadline on every Flame fork, `E_h = T_{h−1} + `[`D`], where
+//!   `T_G = G` and `T_h` is the first Bitcoin height from `h` and `T_{h−1}` on at which one hash has a majority, more
+//!   than half the scheduled total, or `E_h` arrives. A deadline is unknown, so not past, until the target before
+//!   ticks. A target no hash gets a majority of, one with nothing scheduled too, holds the clock until its deadline.
 //! - **Weight.** A block's [`crate::choice::weight`]: the power of the timely seals of its height and hash, over the
-//!   scheduled total of the height.
-//! - **Keys and addresses.** An `ID01` sets the chain's key, the last one of a transaction winning; the `ADDR`s of a
-//!   transaction replace the chain's list. Merged chains keep those of the first input's chain.
+//!   scheduled total of the height. Fork choice may count it once it has a majority or its deadline arrives.
+//! - **Keys and addresses.** An `ID01` sets the chain's key and an `ID00` clears it, the last one of a transaction
+//!   winning; the `ADDR`s of a transaction replace the chain's list. Merged chains keep those of the first input's
+//!   chain, even if it has none.
 //! - **Members.** The minters of the group of Bitcoin height `H`, `G(H)`, are the chains as they stood at block
-//!   `H − `[`VIEW`], each with the power of its burns voting at `H`, under the key it had at block `H − `[`KEY_VIEW`].
-//!   A chain with no key there is no member. Chains with one key weigh together, as one minter.
+//!   `H − `[`VIEW`], each with the power of its burns voting at `H`, under the key it had there. A chain with no key
+//!   there is no member. Chains with one key weigh together, as one minter.
 //!
 //! Everything lives in memory, with what each block changed so a reorg of any depth can take it back. Ended burns
 //! and the record of old blocks are kept for now.
@@ -43,9 +49,9 @@ use bitcoin::{Block, BlockHash, OutPoint, Script, Transaction};
 
 use crate::choice::{self, Weights};
 
-/// How many Bitcoin blocks after its target a seal may be confirmed and still weigh; a chain also retires this many
-/// blocks after its burns end.
-pub const K: u32 = 2;
+/// How many Bitcoin blocks after the clock ticks for a target the next target's deadline comes: the last block whose
+/// seals of it weigh.
+pub const D: u32 = 6;
 
 /// How many Bitcoin blocks before genesis's target height replay begins.
 pub const REPLAY: u32 = 288;
@@ -59,11 +65,8 @@ pub const MIN_DURATION: u16 = 144;
 /// The latest last target a burn may have: seals' locktimes count heights below 500,000,000.
 pub const MAX_LAST: u64 = 500_000_000;
 
-/// How far below a group's height `H` it reads the seal chains: as they stood at block `H - VIEW`.
+/// How far below a group's height `H` it reads the seal chains, burns and keys: as they stood at block `H - VIEW`.
 pub const VIEW: u32 = 6;
-
-/// How far below a group's height `H` it reads the chains' keys: as they stood at block `H - KEY_VIEW`.
-pub const KEY_VIEW: u32 = 8;
 
 /// How many bytes a key or a reward address takes.
 pub const KEY: usize = 56;
@@ -78,6 +81,7 @@ const LOCKTIME_THRESHOLD: u32 = 500_000_000;
 const BURN: &[u8; 4] = b"BURN";
 const SEAL: &[u8; 4] = b"SEAL";
 const IDENTITY: &[u8; 4] = b"ID01";
+const NO_IDENTITY: &[u8; 4] = b"ID00";
 const ADDRESS: &[u8; 4] = b"ADDR";
 
 /// A well-formed burn.
@@ -91,7 +95,7 @@ pub struct Burn {
     pub reward: Key,
     /// Its start height, `S`.
     pub start: u32,
-    /// How many targets it lasts, `D`.
+    /// How many targets it lasts, `d`.
     pub duration: u16,
     /// The height of the Bitcoin block that confirmed it.
     pub confirmed: u32,
@@ -100,13 +104,13 @@ pub struct Burn {
 }
 
 impl Burn {
-    /// Its voting power at each target it votes at, `V = floor(B / D)`.
+    /// Its voting power at each target it votes at, `V = floor(B / d)`.
     #[must_use]
     pub fn power(&self) -> u64 {
         self.amount / u64::from(self.duration)
     }
 
-    /// Its last target, `L = S + D − 1`.
+    /// Its last target, `L = S + d − 1`.
     #[must_use]
     pub fn last(&self) -> u32 {
         self.start + u32::from(self.duration) - 1
@@ -193,9 +197,12 @@ struct Change {
     height: u32,
     /// Each chain it touched, as it was before: `None` for one born in it.
     before: HashMap<OutPoint, Option<SealChain>>,
-    /// The well-formed burns it confirmed.
-    burns: Vec<Burn>,
-    seals: Vec<Seal>,
+    /// How many burns there were before it.
+    burns: usize,
+    /// The target of each seal it added, in order.
+    seals: Vec<u32>,
+    /// How many times the clock had ticked before it.
+    ticks: usize,
 }
 
 /// A record of an `OP_RETURN` output.
@@ -211,6 +218,7 @@ enum Record {
         hash: [u8; 32],
     },
     Key(Key),
+    NoKey,
     Address(Address),
 }
 
@@ -245,6 +253,7 @@ impl Record {
                 })
             }
             IDENTITY => Some(Self::Key(*fields.split_first_chunk::<KEY>()?.0)),
+            NO_IDENTITY => Some(Self::NoKey),
             ADDRESS => {
                 let (ip, fields) = fields.split_first_chunk::<16>()?;
                 let (port, _) = fields.split_first_chunk::<2>()?;
@@ -266,6 +275,12 @@ pub struct Seals {
     chains: HashMap<OutPoint, SealChain>,
     /// The chain each output carries.
     carriers: HashMap<OutPoint, OutPoint>,
+    /// The well-formed burns, in the order they were confirmed.
+    burns: Vec<Burn>,
+    /// The seals that advanced their chains, by target, in the order they were confirmed.
+    seals: BTreeMap<u32, Vec<Seal>>,
+    /// The clock: `T_h` of each target from genesis on, as far as it has ticked.
+    ticks: Vec<u32>,
     changes: Vec<Change>,
 }
 
@@ -277,6 +292,9 @@ impl Seals {
             genesis,
             chains: HashMap::new(),
             carriers: HashMap::new(),
+            burns: Vec::new(),
+            seals: BTreeMap::new(),
+            ticks: vec![genesis],
             changes: Vec::new(),
         }
     }
@@ -306,24 +324,49 @@ impl Seals {
             hash: block.block_hash(),
             height,
             before: HashMap::new(),
-            burns: Vec::new(),
+            burns: self.burns.len(),
             seals: Vec::new(),
+            ticks: self.ticks.len(),
         };
         if height >= self.genesis.saturating_sub(REPLAY) {
             for tx in &block.txdata {
                 self.take(tx, &mut change);
             }
         }
+        self.run_clock(height);
         let retired: Vec<OutPoint> = self
             .chains
             .values()
-            .filter(|chain| u64::from(height) >= u64::from(chain.last()) + u64::from(K))
+            .filter(|chain| {
+                self.deadline(chain.last())
+                    .is_some_and(|deadline| height >= deadline)
+            })
             .map(|chain| chain.id)
             .collect();
         for id in retired {
             self.remove(id, &mut change);
         }
         self.changes.push(change);
+    }
+
+    /// Ticks the clock for each target that has a majority or is at its deadline, the block at `now` taken.
+    fn run_clock(&mut self, now: u32) {
+        while let Some(next) = u32::try_from(self.ticks.len())
+            .ok()
+            .and_then(|ticks| self.genesis.checked_add(ticks))
+            .filter(|&next| next <= now)
+        {
+            let expired = self.deadline(next).is_some_and(|deadline| now >= deadline);
+            let sealed = self.seals.get(&next).into_iter().flatten();
+            if !expired
+                && !sealed
+                    .into_iter()
+                    .any(|seal| self.majority(next, &seal.hash))
+            {
+                return;
+            }
+            self.ticks.push(now);
+        }
     }
 
     /// Takes back the top block, `hash`, disconnected; `false`, changing nothing, if it is not the top.
@@ -338,6 +381,16 @@ impl Seals {
         let Some(change) = self.changes.pop() else {
             return false;
         };
+        self.burns.truncate(change.burns);
+        self.ticks.truncate(change.ticks);
+        for height in change.seals {
+            if let Some(seals) = self.seals.get_mut(&height) {
+                seals.pop();
+                if seals.is_empty() {
+                    self.seals.remove(&height);
+                }
+            }
+        }
         for (id, before) in change.before {
             if let Some(chain) = self.chains.remove(&id) {
                 self.carriers.remove(&chain.output);
@@ -353,9 +406,8 @@ impl Seals {
     /// The scheduled total of target `height`, `N[h]`: the power of every well-formed burn voting at it.
     #[must_use]
     pub fn scheduled(&self, height: u32) -> u64 {
-        self.changes
+        self.burns
             .iter()
-            .flat_map(|change| &change.burns)
             .filter(|burn| burn.votes(height))
             .map(Burn::power)
             .sum()
@@ -364,22 +416,50 @@ impl Seals {
     /// The seals of target `height` that advanced their chains, in the order they were confirmed.
     #[must_use]
     pub fn seals(&self, height: u32) -> Vec<Seal> {
-        self.changes
-            .iter()
-            .flat_map(|change| &change.seals)
-            .filter(|seal| seal.height == height)
-            .copied()
-            .collect()
+        self.seals.get(&height).cloned().unwrap_or_default()
     }
 
     /// The voting power of the timely seals of the Flame block `hash` at target `height`.
     #[must_use]
     pub fn power(&self, height: u32, hash: &[u8; 32]) -> u64 {
-        self.seals(height)
-            .iter()
+        self.seals
+            .get(&height)
+            .into_iter()
+            .flatten()
             .filter(|seal| seal.hash == *hash)
             .map(|seal| seal.power)
             .sum()
+    }
+
+    /// The deadline of target `height`, `E_h`: the last Bitcoin height whose seals of it weigh, on every Flame fork.
+    /// `None` while the clock has not ticked for the target before, so it cannot be past. Genesis's height for any
+    /// target up to it.
+    #[must_use]
+    pub fn deadline(&self, height: u32) -> Option<u32> {
+        if height <= self.genesis {
+            return Some(self.genesis);
+        }
+        let before = usize::try_from(height - self.genesis - 1).ok()?;
+        self.ticks.get(before).map(|tick| tick.saturating_add(D))
+    }
+
+    /// Whether the Flame block `hash` has a majority at target `height`: more than half the scheduled total.
+    #[must_use]
+    pub fn majority(&self, height: u32, hash: &[u8; 32]) -> bool {
+        2 * u128::from(self.power(height, hash)) > u128::from(self.scheduled(height))
+    }
+
+    /// Whether fork choice may count the Flame block `hash` of target `height` as of the last block taken, its parent
+    /// aside: Bitcoin has reached the height, and the block has a majority or the deadline has arrived.
+    #[must_use]
+    pub fn unlocked(&self, height: u32, hash: &[u8; 32]) -> bool {
+        self.top().is_some_and(|(_, now)| {
+            now >= height
+                && (self
+                    .deadline(height)
+                    .is_some_and(|deadline| now >= deadline)
+                    || self.majority(height, hash))
+        })
     }
 
     /// The direct weight of the Flame block `hash` at target `height`.
@@ -392,7 +472,7 @@ impl Seals {
     #[must_use]
     pub fn weights(&self) -> Weights {
         let mut powers: HashMap<(u32, [u8; 32]), u64> = HashMap::new();
-        for seal in self.changes.iter().flat_map(|change| &change.seals) {
+        for seal in self.seals.values().flatten() {
             if seal.power > 0 {
                 *powers.entry((seal.height, seal.hash)).or_default() += seal.power;
             }
@@ -406,18 +486,12 @@ impl Seals {
             .collect()
     }
 
-    /// The minters of the group of Bitcoin height `height`, by key: the chains as of block `height - VIEW`, under
-    /// their keys as of block `height - KEY_VIEW`.
+    /// The minters of the group of Bitcoin height `height`, by key: the chains as of block `height - VIEW`.
     #[must_use]
     pub fn members(&self, height: u32) -> Vec<Member> {
-        let keys: HashMap<OutPoint, Key> = self
-            .as_of(height.saturating_sub(KEY_VIEW))
-            .into_iter()
-            .filter_map(|(id, chain)| Some((id, chain.key?)))
-            .collect();
         let mut powers: BTreeMap<Key, u64> = BTreeMap::new();
         for chain in self.as_of(height.saturating_sub(VIEW)).values() {
-            if let Some(&key) = keys.get(&chain.id) {
+            if let Some(key) = chain.key {
                 *powers.entry(key).or_default() += chain.power(height);
             }
         }
@@ -510,7 +584,7 @@ impl Seals {
         if spent.is_empty() && burns.is_empty() {
             return;
         }
-        change.burns.extend(&burns);
+        self.burns.extend(&burns);
 
         let mut joined = spent
             .iter()
@@ -559,11 +633,12 @@ impl Seals {
                         continue;
                     }
                     chain.sealed = Some(height);
-                    let timely = change
-                        .height
-                        .checked_sub(height)
-                        .is_some_and(|late| late <= K);
-                    change.seals.push(Seal {
+                    let timely = change.height >= height
+                        && self
+                            .deadline(height)
+                            .is_none_or(|deadline| change.height <= deadline);
+                    change.seals.push(height);
+                    self.seals.entry(height).or_default().push(Seal {
                         chain: chain.id,
                         height,
                         hash,
@@ -572,6 +647,7 @@ impl Seals {
                     });
                 }
                 Record::Key(key) => chain.key = Some(key),
+                Record::NoKey => chain.key = None,
                 Record::Address(address) => addresses.push(address),
             }
         }
@@ -1111,25 +1187,268 @@ mod tests {
         assert_eq!(seals.chain(&id).expect("carried on").sealed, Some(101));
     }
 
+    /// Chains born at block 10, one of each of `powers` a target from 20 for 144, with genesis at 19, and blocks
+    /// through 19. The seals, and each chain's output.
+    fn chains_of(powers: &[u64]) -> (Seals, Vec<OutPoint>) {
+        let mut seals = Seals::new(19);
+        let births: Vec<Transaction> = (1..)
+            .zip(powers)
+            .map(|(tag, power)| tx(&[], vec![burn(power * 144, 20, 144), pay(500)], 0, tag))
+            .collect();
+        let outputs = births.iter().map(|birth| carried(birth, 1)).collect();
+        connect(&mut seals, 10, births);
+        idle(&mut seals, 11, 19);
+        (seals, outputs)
+    }
+
+    /// Seals `hash` at `height` from the chain of `output`, which moves on.
+    fn sealing(output: &mut OutPoint, height: u32, hash: u8) -> Transaction {
+        let tx = tx(
+            &[*output],
+            vec![seal(height, hash), pay(500)],
+            height - 1,
+            0,
+        );
+        *output = carried(&tx, 1);
+        tx
+    }
+
     #[test]
-    fn a_seal_confirmed_after_two_blocks_weighs_nothing_yet_advances_its_chain() {
-        let mut seals = Seals::new(0);
-        let a = tx(&[], vec![burn(144_000, 20, 144), pay(500)], 0, 1);
-        let b = tx(&[], vec![burn(144_000, 20, 144), pay(500)], 0, 2);
-        connect(&mut seals, 10, vec![a.clone(), b.clone()]);
-        idle(&mut seals, 11, 21);
-        let on_time = tx(&[carried(&a, 1)], vec![seal(20, 1), pay(500)], 19, 0);
-        connect(&mut seals, 22, vec![on_time]);
-        let late = tx(&[carried(&b, 1)], vec![seal(20, 1), pay(500)], 19, 0);
-        connect(&mut seals, 23, vec![late]);
+    fn a_seal_weighs_through_its_deadline_and_a_later_one_only_advances_its_chain() {
+        let (mut seals, mut outputs) = chains_of(&[1_000, 1_000]);
+        let ids = outputs.clone();
+        assert_eq!(seals.deadline(20), Some(25), "six after genesis");
+        assert_eq!(seals.deadline(21), None, "20 has not ticked");
+        idle(&mut seals, 20, 24);
+        connect(&mut seals, 25, vec![sealing(&mut outputs[0], 20, 1)]);
+        connect(&mut seals, 26, vec![sealing(&mut outputs[1], 20, 1)]);
 
         let powers: Vec<u64> = seals.seals(20).iter().map(|seal| seal.power).collect();
         assert_eq!(powers, [1_000, 0]);
         assert_eq!(seals.weight(20, &[1; 32]), choice::Q / 2);
-        assert_eq!(
-            seals.chain(&carried(&b, 1)).expect("unbroken").sealed,
-            Some(20)
+        assert_eq!(seals.chain(&ids[1]).expect("unbroken").sealed, Some(20));
+    }
+
+    #[test]
+    fn the_clock_ticks_at_a_majority_and_seals_of_the_height_still_weigh() {
+        let (mut seals, mut outputs) = chains_of(&[60, 40]);
+        connect(&mut seals, 20, vec![sealing(&mut outputs[0], 20, 1)]);
+        assert!(seals.majority(20, &[1; 32]));
+        assert_eq!(seals.deadline(20), Some(25));
+        assert_eq!(seals.deadline(21), Some(26));
+        connect(&mut seals, 21, vec![sealing(&mut outputs[1], 20, 2)]);
+        assert_eq!(seals.power(20, &[2; 32]), 40);
+        assert_eq!(seals.deadline(21), Some(26), "unmoved");
+    }
+
+    #[test]
+    fn half_or_a_split_or_nothing_scheduled_holds_the_clock_until_the_deadline() {
+        // Two thirds of the height, split between two hashes or on one.
+        for hashes in [[1, 2], [1, 1]] {
+            let (mut seals, mut outputs) = chains_of(&[30, 30, 30]);
+            let sealed = vec![
+                sealing(&mut outputs[0], 20, hashes[0]),
+                sealing(&mut outputs[1], 20, hashes[1]),
+            ];
+            connect(&mut seals, 20, sealed);
+            let majority = hashes[0] == hashes[1];
+            assert_eq!(seals.deadline(21), majority.then_some(26));
+            idle(&mut seals, 21, 24);
+            assert_eq!(seals.deadline(21), majority.then_some(26));
+            connect(&mut seals, 25, vec![]);
+            assert_eq!(seals.deadline(21), Some(if majority { 26 } else { 31 }));
+        }
+        let (mut half, mut outputs) = chains_of(&[30, 30]);
+        connect(&mut half, 20, vec![sealing(&mut outputs[0], 20, 1)]);
+        assert_eq!(half.deadline(21), None, "exactly half");
+
+        let mut nothing = Seals::new(19);
+        idle(&mut nothing, 19, 24);
+        assert_eq!(nothing.deadline(21), None);
+        connect(&mut nothing, 25, vec![]);
+        assert_eq!(nothing.deadline(21), Some(31));
+    }
+
+    #[test]
+    fn a_batch_of_seals_ticks_the_clock_for_every_height_it_gives_a_majority() {
+        let (mut seals, mut outputs) = chains_of(&[100]);
+        idle(&mut seals, 20, 21);
+        let batch = (20..=23)
+            .map(|height| sealing(&mut outputs[0], height, 1))
+            .collect();
+        connect(&mut seals, 23, batch);
+        assert_eq!(seals.deadline(20), Some(25));
+        assert_eq!(seals.deadline(21), Some(29));
+        assert_eq!(seals.deadline(24), Some(29));
+        assert_eq!(seals.deadline(25), None, "24 is above Bitcoin");
+    }
+
+    #[test]
+    fn a_later_heights_majority_waits_for_the_heights_before_it() {
+        let (mut seals, mut outputs) = chains_of(&[100]);
+        idle(&mut seals, 20, 20);
+        connect(&mut seals, 21, vec![sealing(&mut outputs[0], 21, 1)]);
+        assert!(seals.majority(21, &[1; 32]));
+        assert_eq!(seals.deadline(21), None);
+        idle(&mut seals, 22, 25);
+        assert_eq!(seals.deadline(21), Some(31), "20 expired at 25");
+        assert_eq!(seals.deadline(22), Some(31), "21 ticks with it");
+    }
+
+    #[test]
+    fn disconnecting_a_block_turns_the_clock_back() {
+        let (mut seals, mut outputs) = chains_of(&[100]);
+        let hash = connect(&mut seals, 20, vec![sealing(&mut outputs[0], 20, 1)]);
+        assert_eq!(seals.deadline(21), Some(26));
+        assert!(seals.disconnect(&hash));
+        assert_eq!(seals.deadline(21), None);
+        assert_eq!(seals.power(20, &[1; 32]), 0);
+        idle(&mut seals, 20, 25);
+        assert_eq!(seals.deadline(21), Some(31));
+    }
+
+    #[test]
+    fn a_block_unlocks_at_its_majority_or_its_deadline() {
+        let (mut seals, mut outputs) = chains_of(&[51, 49]);
+        assert!(!seals.unlocked(20, &[2; 32]), "Bitcoin is below it");
+        let sealed = vec![
+            sealing(&mut outputs[0], 20, 1),
+            sealing(&mut outputs[1], 20, 2),
+        ];
+        connect(&mut seals, 20, sealed);
+        assert!(seals.unlocked(20, &[1; 32]));
+        assert!(!seals.unlocked(20, &[2; 32]));
+        idle(&mut seals, 21, 25);
+        assert!(seals.unlocked(20, &[2; 32]));
+        assert!(seals.unlocked(20, &[3; 32]), "an unsealed one too");
+        assert!(!seals.unlocked(21, &[3; 32]));
+    }
+
+    #[test]
+    fn the_specs_example_of_fork_choice() {
+        // Offsets from genesis, 19: A and X at 1, A₂ and X₂ at 2.
+        const A: u8 = 1;
+        const X: u8 = 2;
+        const A2: u8 = 3;
+        const X2: u8 = 4;
+        let header = |hash: u8, parent: u8, height| choice::Header {
+            hash: [hash; 32],
+            parent: [parent; 32],
+            height,
+            empty: false,
+        };
+        let genesis = header(0, 0, 19);
+        let headers = [
+            header(A, 0, 20),
+            header(X, 0, 20),
+            header(A2, A, 21),
+            header(X2, X, 21),
+        ];
+        let validated = headers.iter().map(|header| header.hash).collect();
+        let tip = |seals: &Seals| {
+            choice::tip(
+                &genesis,
+                &headers,
+                &seals.weights(),
+                &validated,
+                |height, hash| seals.unlocked(height, hash),
+            )[0]
+        };
+        for (at, last) in [(27, A2), (26, X2)] {
+            let (mut seals, mut outputs) = chains_of(&[46, 5, 49]);
+            let first = vec![
+                sealing(&mut outputs[0], 20, A),
+                sealing(&mut outputs[1], 20, A),
+                sealing(&mut outputs[2], 20, X),
+            ];
+            connect(&mut seals, 20, first);
+            assert_eq!(tip(&seals), A);
+            connect(&mut seals, 21, vec![sealing(&mut outputs[0], 21, A2)]);
+            assert_eq!(tip(&seals), A, "A₂ has 46%");
+            idle(&mut seals, 22, 25);
+            assert_eq!(tip(&seals), A, "X qualifies with less");
+            idle(&mut seals, 26, at - 1);
+            connect(&mut seals, at, vec![sealing(&mut outputs[2], 21, X2)]);
+            assert_eq!(tip(&seals), last, "X₂ sealed at {at}");
+            assert_eq!(seals.deadline(22), Some(32), "height 2 expired either way");
+        }
+    }
+
+    #[test]
+    fn an_id00_clears_a_chains_key_until_another_id01() {
+        let clear = || record(&[NO_IDENTITY.as_slice(), &[0xee; 3]].concat(), 0);
+        let (mut seals, id) = one_chain();
+        let set = tx(&[id], vec![clear(), key(KEY_A), pay(400)], 0, 0);
+        connect(&mut seals, 11, vec![set.clone()]);
+        assert_eq!(seals.chain(&id).unwrap().key, Some(KEY_A), "the last wins");
+        let cleared = tx(
+            &[carried(&set, 2)],
+            vec![key(KEY_B), clear(), pay(300)],
+            0,
+            0,
         );
+        connect(&mut seals, 12, vec![cleared.clone()]);
+        let chain = seals.chain(&id).unwrap();
+        assert_eq!(chain.key, None);
+        assert_eq!(chain.power(20), 1_000, "its rights unchanged");
+        let again = tx(&[carried(&cleared, 2)], vec![key(KEY_B), pay(200)], 0, 0);
+        connect(&mut seals, 13, vec![again]);
+        assert_eq!(seals.chain(&id).unwrap().key, Some(KEY_B));
+    }
+
+    #[test]
+    fn a_merged_chain_takes_the_first_inputs_key_even_if_it_has_none() {
+        let mut seals = Seals::new(0);
+        let keyless = tx(&[], vec![burn(144_000, 20, 144), pay(500)], 0, 1);
+        let keyed = tx(
+            &[],
+            vec![burn(144_000, 20, 144), pay(500), key(KEY_A), address(1)],
+            0,
+            2,
+        );
+        connect(&mut seals, 10, vec![keyless.clone(), keyed.clone()]);
+        let merge = tx(
+            &[carried(&keyless, 1), carried(&keyed, 1)],
+            vec![pay(900)],
+            0,
+            0,
+        );
+        connect(&mut seals, 11, vec![merge]);
+        let chain = seals.chain(&carried(&keyless, 1)).expect("merged");
+        assert_eq!((chain.key, chain.addresses.len()), (None, 0));
+    }
+
+    #[test]
+    fn a_chain_retires_at_the_deadline_of_its_last_target() {
+        let (mut seals, outputs) = chains_of(&[1_000]);
+        // The burn's last target is 163, whose deadline the unsealed heights before it put off, six blocks each.
+        let last = 19 + 6 * (163 - 19);
+        assert_eq!(last, 883);
+        idle(&mut seals, 20, last - 1);
+        assert_eq!(seals.deadline(163), Some(last));
+        assert!(seals.chain(&outputs[0]).is_some());
+        let hash = connect(&mut seals, last, vec![]);
+        assert!(seals.chain(&outputs[0]).is_none(), "retired");
+        assert!(seals.disconnect(&hash));
+        assert!(seals.chain(&outputs[0]).is_some(), "back");
+
+        connect(&mut seals, last, vec![]);
+        let reborn = tx(&[outputs[0]], vec![burn(144_000, 900, 144), pay(500)], 0, 0);
+        connect(&mut seals, last + 1, vec![reborn.clone()]);
+        let chain = seals.chain(&carried(&reborn, 1)).expect("a new chain");
+        assert_eq!((chain.burns.len(), chain.sealed), (1, None));
+    }
+
+    #[test]
+    fn a_chain_whose_burns_end_by_genesis_retires_there() {
+        let mut seals = Seals::new(200);
+        let birth = tx(&[], vec![burn(144_000, 20, 144), pay(500)], 0, 1);
+        let id = carried(&birth, 1);
+        connect(&mut seals, 10, vec![birth]);
+        idle(&mut seals, 11, 199);
+        assert!(seals.chain(&id).is_some());
+        connect(&mut seals, 200, vec![]);
+        assert!(seals.chain(&id).is_none());
     }
 
     #[test]
@@ -1188,64 +1507,14 @@ mod tests {
     }
 
     #[test]
-    fn a_chain_retires_two_blocks_after_its_burns_end() {
-        let (mut seals, id) = one_chain();
-        // The burn's last target is 163.
-        idle(&mut seals, 11, 162);
-        let sealing = tx(&[id], vec![seal(163, 1), pay(500)], 162, 0);
-        connect(&mut seals, 164, vec![sealing.clone()]);
-        assert!(seals.chain(&id).is_some(), "live through 165");
-        assert_eq!(seals.power(163, &[1; 32]), 1_000);
-        connect(&mut seals, 165, vec![]);
-        assert!(seals.chain(&id).is_none(), "retired");
-
-        let reborn = tx(
-            &[carried(&sealing, 1)],
-            vec![burn(144_000, 200, 144), pay(500)],
-            0,
-            0,
-        );
-        connect(&mut seals, 166, vec![reborn.clone()]);
-        let chain = seals.chain(&carried(&reborn, 1)).expect("a new chain");
-        assert_eq!((chain.burns.len(), chain.sealed), (1, None));
-    }
-
-    #[test]
     fn a_later_burn_keeps_a_chain_live() {
-        let (mut seals, id) = one_chain();
-        connect(
-            &mut seals,
-            11,
-            vec![tx(&[id], vec![burn(144_000, 100, 144), pay(500)], 0, 0)],
-        );
-        idle(&mut seals, 12, 165);
+        let mut seals = Seals::new(200);
+        let birth = tx(&[], vec![burn(144_000, 20, 144), pay(500)], 0, 1);
+        let id = carried(&birth, 1);
+        let later = tx(&[id], vec![burn(144_000, 100, 144), pay(500)], 0, 0);
+        connect(&mut seals, 10, vec![birth, later]);
+        idle(&mut seals, 11, 200);
         assert!(seals.chain(&id).is_some());
-    }
-
-    #[test]
-    fn members_of_height_h_count_a_chain_only_once_its_key_is_known_at_h_minus_eight() {
-        let mut seals = Seals::new(0);
-        let birth = tx(
-            &[],
-            vec![burn(144_000, 21, 144), pay(500), key(KEY_A)],
-            0,
-            1,
-        );
-        connect(&mut seals, 20, vec![birth]);
-        idle(&mut seals, 21, 28);
-
-        assert!(
-            seals.members(26).is_empty(),
-            "votes from 26, keyless at H − 8"
-        );
-        assert!(seals.members(27).is_empty());
-        assert_eq!(
-            seals.members(28),
-            [Member {
-                key: KEY_A,
-                power: 1_000
-            }]
-        );
     }
 
     #[test]
@@ -1276,7 +1545,7 @@ mod tests {
     }
 
     #[test]
-    fn members_of_height_h_take_the_key_as_it_stood_at_h_minus_eight() {
+    fn members_of_height_h_take_the_key_as_it_stood_at_h_minus_six() {
         let mut seals = Seals::new(0);
         let birth = tx(
             &[],
@@ -1284,17 +1553,21 @@ mod tests {
             0,
             1,
         );
-        connect(&mut seals, 10, vec![birth.clone()]);
-        idle(&mut seals, 11, 19);
-        connect(
-            &mut seals,
-            20,
-            vec![tx(&[carried(&birth, 1)], vec![key(KEY_B), pay(1)], 0, 0)],
-        );
-        idle(&mut seals, 21, 28);
+        let rotated = tx(&[carried(&birth, 1)], vec![key(KEY_B), pay(1)], 0, 0);
+        let clear = record(NO_IDENTITY, 0);
+        let withdrawn = tx(&[carried(&rotated, 1)], vec![clear, pay(1)], 0, 0);
+        connect(&mut seals, 14, vec![birth]);
+        idle(&mut seals, 15, 19);
+        connect(&mut seals, 20, vec![rotated]);
+        connect(&mut seals, 21, vec![withdrawn]);
+        idle(&mut seals, 22, 28);
 
-        assert_eq!(seals.members(27)[0].key, KEY_A);
-        assert_eq!(seals.members(28)[0].key, KEY_B);
+        let keys = |height| -> Vec<Key> { seals.members(height).iter().map(|m| m.key).collect() };
+        assert!(keys(19).is_empty(), "not born at 13");
+        assert_eq!(keys(20), [KEY_A], "born with its key at 14");
+        assert_eq!(keys(25), [KEY_A]);
+        assert_eq!(keys(26), [KEY_B]);
+        assert!(keys(27).is_empty(), "withdrawn at 21");
     }
 
     #[test]
@@ -1393,15 +1666,5 @@ mod tests {
             seals.chain(&carried(&a, 1)).expect("carried").output,
             carried(&carry_on, 0)
         );
-    }
-
-    #[test]
-    fn disconnecting_the_block_that_retired_a_chain_brings_it_back() {
-        let (mut seals, id) = one_chain();
-        idle(&mut seals, 11, 164);
-        let hash = connect(&mut seals, 165, vec![]);
-        assert!(seals.chain(&id).is_none());
-        assert!(seals.disconnect(&hash));
-        assert!(seals.chain(&id).is_some());
     }
 }
