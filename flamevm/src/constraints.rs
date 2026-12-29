@@ -301,7 +301,7 @@ impl Commitment {
     /// Creates an open commitment with a random blinding factor.
     pub fn blinded<T: Into<Scalar>>(x: T) -> Self {
         Commitment::Open(Box::new(CommitmentWitness {
-            blinding: DalekScalar::random(&mut rand::thread_rng()),
+            blinding: DalekScalar::random(&mut rand::rng()),
             value: x.into(),
         }))
     }

@@ -1529,7 +1529,10 @@ Iteration helpers. Push the first/last key of the dict, or the key after `k`, or
 
 _label_ → _merlin_
 
-Creates a fresh [Merlin transcript](#types) seeded with `label`. The transcript
+Creates a fresh [Merlin transcript](#types) with the protocol name
+`"flamevm.transcript"` and appends `label` to it under `"label"`. Merlin's own
+labels are fixed in all three transcript instructions: a label from the stack is
+always appended as data. The transcript
 is never copyable but is droppable; `twrite` / `tread` consume and return it
 while building custom ZKP statements.
 Labels and absorbed data are zero-ref Cell/Slice/Builder payloads. Slices use
@@ -1539,14 +1542,15 @@ only unread bytes. Containers are consumed; no temporary byte container is creat
 
 _merlin label s_ → _merlin_
 
-Appends `(label, s)` to the transcript and returns the same transcript on top.
+Appends `label` under `"label"`, then `s` under `"data"`, and returns the same
+transcript on top.
 
 ### tread
 
 _merlin label b n_ → _merlin b'_
 
-Append `0..=4095` challenge bytes under `label` directly into the provided
-Builder, preserving its prefix and refs, and return the advanced transcript.
+Append `label` to the transcript under `"label"`, then append `0..=4095` challenge
+bytes, drawn under `"challenge"`, directly into the provided Builder, preserving its prefix and refs, and return the advanced transcript.
 Capacity, count and gas checks precede transcript mutation. Challenge extraction
 uses no intermediate buffer. Zero-length extraction follows Merlin's ordinary
 challenge semantics; it still advances the transcript.

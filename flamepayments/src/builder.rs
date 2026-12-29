@@ -35,7 +35,7 @@ use flamevm::{
 };
 use merlin::Transcript;
 use musig::{Multisignature, MusigError};
-use rand_core::{CryptoRng, RngCore};
+use rand_core::CryptoRng;
 use zeroize::Zeroizing;
 
 use crate::note::{self, MEMO_MAX};
@@ -208,7 +208,7 @@ pub struct OutputSpec {
 /// inputs, the fee and the outputs, and is rekeyed with the inputs' signing
 /// keys before `rng` finalizes it. A weak `rng` then still gives a transfer
 /// rebuilt with anything changed, or signed by other keys, a different `r`.
-pub fn build_transfer<R: RngCore + CryptoRng>(
+pub fn build_transfer<R: CryptoRng>(
     inputs: &[InputSpec],
     outputs: &[OutputSpec],
     fee: u64,
@@ -280,7 +280,7 @@ pub fn build_transfer<R: RngCore + CryptoRng>(
 /// comes back with the contracts it creates, each with its note, in the
 /// order they are published.
 #[allow(clippy::too_many_arguments)]
-pub fn build_issue<R: RngCore + CryptoRng>(
+pub fn build_issue<R: CryptoRng>(
     issuer: &InputSpec,
     tag: &[u8],
     qty: u64,
@@ -303,7 +303,7 @@ pub fn build_issue<R: RngCore + CryptoRng>(
 }
 
 /// The signed program of [`build_issue`], and its signature.
-pub(crate) fn issue_program<R: RngCore + CryptoRng>(
+pub(crate) fn issue_program<R: CryptoRng>(
     issuer: &InputSpec,
     tag: &[u8],
     qty: u64,
@@ -386,7 +386,7 @@ pub fn issued_flavor(issuer: &Predicate, tag: &[u8]) -> Scalar {
 }
 
 /// Seals every output, then puts them in the order they are published in.
-fn seal<R: RngCore + CryptoRng>(outputs: &[OutputSpec], rng: &mut R) -> Vec<SealedOutput> {
+fn seal<R: CryptoRng>(outputs: &[OutputSpec], rng: &mut R) -> Vec<SealedOutput> {
     let mut sealed: Vec<SealedOutput> = outputs
         .iter()
         .map(|output| SealedOutput::new(output, rng))
@@ -470,7 +470,7 @@ struct ClearOpening {
 }
 
 impl SealedOutput {
-    fn new<R: RngCore + CryptoRng>(output: &OutputSpec, rng: &mut R) -> SealedOutput {
+    fn new<R: CryptoRng>(output: &OutputSpec, rng: &mut R) -> SealedOutput {
         if output.clear {
             let opening = ClearOpening {
                 qty: output.qty,
@@ -508,7 +508,7 @@ impl SealedOutput {
 
 /// The generator every `r` of one transfer is drawn from. The label is this
 /// crate's own and no part of the wire format.
-fn hedged_rng<R: RngCore + CryptoRng>(
+fn hedged_rng<R: CryptoRng>(
     header: &TxHeader,
     inputs: &[InputSpec],
     fee: u64,
@@ -539,7 +539,7 @@ fn hedged_rng<R: RngCore + CryptoRng>(
 }
 
 /// A uniform nonzero scalar: drawn again while zero.
-fn nonzero_scalar<R: RngCore + CryptoRng>(rng: &mut R) -> DalekScalar {
+fn nonzero_scalar<R: CryptoRng>(rng: &mut R) -> DalekScalar {
     loop {
         let r = DalekScalar::random(rng);
         if r != DalekScalar::ZERO {

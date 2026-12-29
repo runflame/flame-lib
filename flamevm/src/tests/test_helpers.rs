@@ -710,7 +710,7 @@ impl StubDelegate {
     pub(crate) fn new() -> Self {
         Self {
             cs: bulletproofs::r1cs::Verifier::new(merlin::Transcript::new(b"flamevm.test.stub")),
-            batch: musig::BatchVerifier::new(rand::thread_rng()),
+            batch: musig::BatchVerifier::new(rand::rng()),
         }
     }
 }

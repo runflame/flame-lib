@@ -40,6 +40,37 @@ fn transcript_is_noncopyable_but_droppable() {
 }
 
 #[test]
+fn script_labels_are_data_under_fixed_merlin_labels() {
+    // What a prover outside the VM computes with plain Merlin.
+    let mut expected = merlin::Transcript::new(b"flamevm.transcript");
+    expected.append_message(b"label", b"protocol");
+    expected.append_message(b"label", b"R");
+    expected.append_message(b"data", b"point");
+    expected.append_message(b"label", b"c");
+    let mut challenge = [0u8; 112];
+    expected.challenge_bytes(b"challenge", &mut challenge);
+
+    let mut vm = vm_with_script(
+        ScriptBuilder::new()
+            .push_literal(s(b"protocol"))
+            .transcript()
+            .push_literal(s(b"R"))
+            .push_literal(s(b"point"))
+            .twrite()
+            .push_literal(s(b"c"))
+            .builder()
+            .push_int(112u64)
+            .tread()
+            .to_bytecode(),
+    );
+    run_to_end(&mut vm).unwrap();
+    let Some(Value::Builder(builder)) = vm.current_call.stack.pop() else {
+        panic!("tread leaves the builder on top")
+    };
+    assert_eq!(builder.payload(), challenge);
+}
+
+#[test]
 fn twrite_requires_merlin_on_bottom() {
     // push:5 (wrong type), pushstr "lbl", pushstr "data", merlinwrite
     let script = ScriptBuilder::new()

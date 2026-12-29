@@ -15,7 +15,7 @@ flamevm = { path = "../flamevm" }
 cells = { path = "../cells" }
 merlin = "3"
 musig = { workspace = true }
-rand_core = { version = "0.6", default-features = false }
+rand_core = { version = "0.10", default-features = false }
 thiserror = "2"
 zeroize = { version = "1", features = ["derive"] }
 
@@ -28,4 +28,4 @@ zeroize = { version = "1", features = ["derive"] }
 [dev-dependencies]
 flamechain = { path = "../flamechain", features = ["devnet"] }
 hex = "0.3"
-rand = "0.8"
+rand = "0.10"

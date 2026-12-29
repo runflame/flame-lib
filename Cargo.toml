@@ -28,25 +28,22 @@ members = [
 ]
 
 
-# The cryptography over decaf448 (Ed448-Goldilocks): an external workspace,
-# pinned to a commit like every git source here. The Ristretto crates of the
-# same names left this workspace with the move to 448.
-[workspace.dependencies]
-decaf448 = { git = "https://github.com/runflame/flame448", rev = "5c6261b2920499676090b3c424c784ea317fa6c6", features = ["serde", "rand_core"] }
-bulletproofs = { git = "https://github.com/runflame/flame448", rev = "5c6261b2920499676090b3c424c784ea317fa6c6", features = ["yoloproofs"] }
-starsig = { git = "https://github.com/runflame/flame448", rev = "5c6261b2920499676090b3c424c784ea317fa6c6" }
-musig = { git = "https://github.com/runflame/flame448", rev = "5c6261b2920499676090b3c424c784ea317fa6c6" }
-spacesuit = { git = "https://github.com/runflame/flame448", rev = "5c6261b2920499676090b3c424c784ea317fa6c6" }
-
-# Use the runflame fork of merlin to enable its `dynamic-labels`
-# feature — lifts the upstream `&'static [u8]` label restriction so
-# flamevm's `merlin` / `merlinwrite` / `merlinread` opcodes can pass
-# user-supplied `&[u8]` labels through to the transcript directly.
-[patch.crates-io]
+# The cryptography over decaf448 (Ed448-Goldilocks): an external workspace.
+# The Ristretto crates of the same names left this workspace with the move to
+# 448.
 #
-# Pinned to a commit, like the bulletproofs fork: an unpinned git source is
-# whatever its default branch holds at resolve time.
-merlin = { git = "https://github.com/runflame/merlin", rev = "fcc51efb4fc0b47e1a004cfe3aef65f47c5612f0" }
+# TEMPORARY: this and Merlin below are local checkouts beside this one, until
+# their rand 0.10 branches are pushed. Then both go back to a git `rev`.
+[workspace.dependencies]
+decaf448 = { path = "../flame448/decaf448", features = ["serde", "rand_core"] }
+bulletproofs = { path = "../flame448/bulletproofs", features = ["yoloproofs"] }
+starsig = { path = "../flame448/starsig" }
+musig = { path = "../flame448/musig" }
+spacesuit = { path = "../flame448/spacesuit" }
+
+# Our Merlin fork: upstream 3.0.0 on rand_core 0.10.
+[patch.crates-io]
+merlin = { path = "../merlin" }
 
 # What the native bindings ship: `release` plus whole-program LTO and one
 # codegen unit, which is where proving time on a phone is won, and symbols

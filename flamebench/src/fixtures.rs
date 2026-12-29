@@ -32,8 +32,8 @@ use flamevm::{
 use merlin::Transcript;
 use musig::{Multisignature, MusigError, Signature, VerificationKey};
 use rand::rngs::StdRng;
+use rand::CryptoRng;
 use rand::SeedableRng;
-use rand::{CryptoRng, RngCore};
 use serde::{Deserialize, Serialize};
 
 /// The sender's seed.
@@ -267,7 +267,7 @@ impl Transfer {
     }
 
     /// `build_transfer`, sealing every note and proving: `send/build`.
-    pub fn build<R: RngCore + CryptoRng>(
+    pub fn build<R: CryptoRng>(
         &self,
         inputs: &[InputSpec],
         outputs: &[OutputSpec],
@@ -278,7 +278,7 @@ impl Transfer {
 
     /// One whole send: prepare, build, sign and package. Returns the bytes
     /// a wallet submits.
-    pub fn send<R: RngCore + CryptoRng>(&self, rng: &mut R) -> Result<Vec<u8>, SendError> {
+    pub fn send<R: CryptoRng>(&self, rng: &mut R) -> Result<Vec<u8>, SendError> {
         let inputs = self.prepare().map_err(SendError::Prepare)?;
         let unsigned = self
             .build(&inputs, &self.output_specs(), rng)

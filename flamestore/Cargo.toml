@@ -35,7 +35,7 @@ toml = "0.8"
 decaf448 = { workspace = true }
 flamechain = { path = "../flamechain", features = ["devnet"] }
 flamepayments = { path = "../flamepayments" }
-rand = "0.8"
+rand = "0.10"
 tempfile = "3"
 
 [features]

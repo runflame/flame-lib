@@ -62,7 +62,7 @@ fn signatures(c: &mut Criterion) {
     for &n in &[1usize, 8, 64, 256] {
         c.bench_function(&format!("gas/signature/batch/{}", n), move |b| {
             b.iter(|| {
-                let mut batch = BatchVerifier::with_capacity(rand::thread_rng(), n);
+                let mut batch = BatchVerifier::with_capacity(rand::rng(), n);
                 for _ in 0..n {
                     signature.verify_message_batched(b"gas.bench", b"message", key, &mut batch);
                 }

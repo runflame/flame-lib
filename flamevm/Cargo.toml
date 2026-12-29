@@ -9,8 +9,8 @@ description = "Flame virtual machine"
 [dependencies]
 cells = { path = "../cells" }
 decaf448 = { workspace = true }
-merlin = { version = "3", features = ["dynamic-labels"] }
-rand = "0.8"
+merlin = "3"
+rand = "0.10"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 sha3 = "0.10"
