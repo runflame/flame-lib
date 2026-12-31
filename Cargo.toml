@@ -31,19 +31,16 @@ members = [
 # The cryptography over decaf448 (Ed448-Goldilocks): an external workspace.
 # The Ristretto crates of the same names left this workspace with the move to
 # 448.
-#
-# TEMPORARY: this and Merlin below are local checkouts beside this one, until
-# their rand 0.10 branches are pushed. Then both go back to a git `rev`.
 [workspace.dependencies]
-decaf448 = { path = "../flame448/decaf448", features = ["serde", "rand_core"] }
-bulletproofs = { path = "../flame448/bulletproofs", features = ["yoloproofs"] }
-starsig = { path = "../flame448/starsig" }
-musig = { path = "../flame448/musig" }
-spacesuit = { path = "../flame448/spacesuit" }
+decaf448 = { git = "https://github.com/runflame/flame448", rev = "d578107c057c77738787b1029575ebe0430abe96", features = ["serde", "rand_core"] }
+bulletproofs = { git = "https://github.com/runflame/flame448", rev = "d578107c057c77738787b1029575ebe0430abe96", features = ["yoloproofs"] }
+starsig = { git = "https://github.com/runflame/flame448", rev = "d578107c057c77738787b1029575ebe0430abe96" }
+musig = { git = "https://github.com/runflame/flame448", rev = "d578107c057c77738787b1029575ebe0430abe96" }
+spacesuit = { git = "https://github.com/runflame/flame448", rev = "d578107c057c77738787b1029575ebe0430abe96" }
 
-# Our Merlin fork: upstream 3.0.0 on rand_core 0.10.
+# The Merlin of that workspace: STROBE-256 transcripts.
 [patch.crates-io]
-merlin = { path = "../merlin" }
+merlin = { git = "https://github.com/runflame/flame448", rev = "d578107c057c77738787b1029575ebe0430abe96" }
 
 # What the native bindings ship: `release` plus whole-program LTO and one
 # codegen unit, which is where proving time on a phone is won, and symbols

@@ -270,7 +270,7 @@ delay the transaction; it is the sender's claim, covered by the TxID.
 ```console
 $ cargo run -p flamed -- genesis \
       --chainparams flamestore/configs/chainparams.toml --out ./genesis.json
-genesis bc4c8866b32c58b8aa9e6893c20855729297d13227e11a1258d5ba80a394352c with 1 allocation(s) -> ./genesis.json
+genesis 5ce1997aa7cccf417cfef5384682c83c8211a36f9766c429a1ac9d540dc57a0d with 1 allocation(s) -> ./genesis.json
 
 $ cargo run -p flamed -- run --config flamed/configs/flamed.toml
 flamed: height 0 with 1 unspent contract(s), 0 block(s) archived
@@ -288,10 +288,10 @@ same network by comparing files.
 $ curl -s -X POST -H 'content-type: application/json' \
     --data '{"jsonrpc":"2.0","id":1,"method":"tip","params":[]}' \
     http://127.0.0.1:8545
-{"jsonrpc":"2.0","id":1,"result":{"hash":"563be4e6…","height":0,"contract_root":"fa4a1dea…"}}
+{"jsonrpc":"2.0","id":1,"result":{"hash":"5ce1997a…","height":0,"contract_root":"1c64956f…"}}
 
 $ curl -s -X POST -H 'content-type: application/json' \
-    --data '{"jsonrpc":"2.0","id":2,"method":"proof","params":["373dbd58…"]}' \
+    --data '{"jsonrpc":"2.0","id":2,"method":"proof","params":["8a1af823…"]}' \
     http://127.0.0.1:8545
 {"jsonrpc":"2.0","id":2,"result":{"status":"unspent","proof":"AQAAAAAAAAAAAAAAAA=="}}
 ```
@@ -305,7 +305,7 @@ this leaf has no neighbors yet.
 $ curl -s -X POST -H 'content-type: application/json' \
     --data '{"jsonrpc":"2.0","id":3,"method":"submit_tx","params":["AAEC"]}' \
     http://127.0.0.1:8545
-{"jsonrpc":"2.0","id":3,"error":{"code":-32004,"message":"the submitted bytes do not decode as a transaction under this chain's limits: insufficient payload bytes"}}
+{"jsonrpc":"2.0","id":3,"error":{"code":-32004,"message":"the submitted bytes do not decode as a transaction under this chain's limits: invalid Cell encoding"}}
 ```
 
 Submitting a real transaction takes a wallet, and `src/tests/node.rs` is

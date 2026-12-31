@@ -372,7 +372,7 @@ fn the_shipped_devnet_has_the_documented_genesis_hash() {
     let genesis = crate::genesis::derive(&shipped).expect("derive the shipped genesis");
     assert_eq!(
         hex::encode(genesis.genesis_hash.0),
-        "bc4c8866b32c58b8aa9e6893c20855729297d13227e11a1258d5ba80a394352c",
+        "5ce1997aa7cccf417cfef5384682c83c8211a36f9766c429a1ac9d540dc57a0d",
         "update flamestore.md's recorded session along with this value"
     );
     let ids: Vec<_> = genesis
@@ -383,11 +383,11 @@ fn the_shipped_devnet_has_the_documented_genesis_hash() {
     let (mut chain, _) = Blockchain::devnet_genesis(genesis.chain.params(), &ids).unwrap();
     assert_eq!(
         hex::encode(chain.state_commitment().contracts.0),
-        "dcd7eb546be75e9a9aab2d7171ecd1d78e3fc502a543b498445e17e4e396eb77",
+        "1c64956f721544157e6dabbdacff4eb2e159cdb50634b5589dde4b57fd7c808f",
     );
     assert_eq!(
         hex::encode(ids[0]),
-        "435598b647e8d8a13ae31d69f2aad4cec470ae41e168f28b530d025466d35768",
+        "8a1af8238603844cd4628f6735f99583e984ccd069dedbf2c20d7aabf5a04899",
     );
     // A live node stamps its clock; at time 0 block 1 is a fixed vector.
     let block = chain
@@ -400,7 +400,7 @@ fn the_shipped_devnet_has_the_documented_genesis_hash() {
         .unwrap();
     assert_eq!(
         hex::encode(block.header.id().into_bytes()),
-        "086292652e7614ee569e3f5f777455a69dbf76c6e34784f6fc3c6c3205ea02d2",
+        "8d22e910e331e3321e3dd91e236049d4e72315566e369fbf0409bedf1d54397f",
     );
 }
 

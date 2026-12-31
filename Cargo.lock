@@ -384,6 +384,7 @@ dependencies = [
 [[package]]
 name = "bulletproofs"
 version = "0.1.0"
+source = "git+https://github.com/runflame/flame448?rev=d578107c057c77738787b1029575ebe0430abe96#d578107c057c77738787b1029575ebe0430abe96"
 dependencies = [
  "byteorder",
  "decaf448",
@@ -916,6 +917,7 @@ dependencies = [
 [[package]]
 name = "decaf448"
 version = "0.1.0"
+source = "git+https://github.com/runflame/flame448?rev=d578107c057c77738787b1029575ebe0430abe96#d578107c057c77738787b1029575ebe0430abe96"
 dependencies = [
  "cpufeatures 0.2.17",
  "curve25519-dalek-derive",
@@ -2055,7 +2057,8 @@ dependencies = [
 
 [[package]]
 name = "merlin"
-version = "3.0.0"
+version = "3.0.0+flame448"
+source = "git+https://github.com/runflame/flame448?rev=d578107c057c77738787b1029575ebe0430abe96#d578107c057c77738787b1029575ebe0430abe96"
 dependencies = [
  "byteorder",
  "keccak",
@@ -2083,6 +2086,7 @@ dependencies = [
 [[package]]
 name = "musig"
 version = "0.1.0"
+source = "git+https://github.com/runflame/flame448?rev=d578107c057c77738787b1029575ebe0430abe96#d578107c057c77738787b1029575ebe0430abe96"
 dependencies = [
  "decaf448",
  "merlin",
@@ -3051,6 +3055,7 @@ dependencies = [
 [[package]]
 name = "spacesuit"
 version = "0.1.0"
+source = "git+https://github.com/runflame/flame448?rev=d578107c057c77738787b1029575ebe0430abe96#d578107c057c77738787b1029575ebe0430abe96"
 dependencies = [
  "bulletproofs",
  "decaf448",
@@ -3070,6 +3075,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 [[package]]
 name = "starsig"
 version = "0.1.0"
+source = "git+https://github.com/runflame/flame448?rev=d578107c057c77738787b1029575ebe0430abe96#d578107c057c77738787b1029575ebe0430abe96"
 dependencies = [
  "decaf448",
  "hex",

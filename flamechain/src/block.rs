@@ -2167,7 +2167,7 @@ mod tests {
         assert_eq!(block.header.effects_root, empty_sequence_id());
         assert_eq!(
             hex::encode(block.header.state.contracts.0),
-            "4ef24bb0e331b2a6fb5de8c786cd2f1ee3853690086b1b7cccefd750ea22a538"
+            "ccd028b6b47f25b4fe30ccb1276036588b8ff38d447fefec5d1e402bac0f5e2a"
         );
         let decoded = Block::from_bytes_bounded(&bytes, ChainParams::default()).unwrap();
         assert_eq!(decoded.to_bytes().unwrap(), bytes);
@@ -2576,7 +2576,7 @@ mod tests {
         let (forest, _) = work.normalize(&hasher);
         assert_eq!(
             hex::encode(forest.root(&hasher).0),
-            "5836e5e33bc7a3d77ed86cb4e23717d995cd4bb7d57f6d26f5c98cafae40a01a"
+            "56e190bf92edb6c1653d24cb725b18b654f0430089de2144a7a6355250847cb6"
         );
     }
 
