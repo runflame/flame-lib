@@ -47,7 +47,7 @@ impl<'g> Prover<'g> {
         let cs = r1cs::Prover::new(pc_gens, Transcript::new(b"flamevm.r1cs"));
         Self {
             cs,
-            batch: musig::BatchVerifier::new(rand::thread_rng()),
+            batch: musig::BatchVerifier::new(rand::rng()),
         }
     }
 

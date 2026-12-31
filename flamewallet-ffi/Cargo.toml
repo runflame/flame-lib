@@ -27,7 +27,7 @@ flamechain = { path = "../flamechain" }
 flamekd = { path = "../flamekd" }
 flamevm = { path = "../flamevm" }
 flamepayments = { path = "../flamepayments" }
-rand = "0.8"
+rand = "0.10"
 thiserror = "2"
 uniffi = "0.32"
 zeroize = "1"

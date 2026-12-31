@@ -121,7 +121,7 @@ fn golden_six_item_root_and_proof() {
         .unwrap();
     assert_eq!(
         hex::encode(forest.root(&hasher).0),
-        "2ec929da95b99b3cee5ff038fbc8f66bb31de12392b7369bf7fc2e036a021a8c"
+        "0a656ac65c5ae7092646b0b038fb6524c7a0f462e73e1beb19280cc0c52fcfc2"
     );
     let path = proof.as_path().unwrap();
     assert_eq!(path.position, 3);
@@ -131,8 +131,8 @@ fn golden_six_item_root_and_proof() {
             .map(|hash| hex::encode(hash.0))
             .collect::<Vec<_>>(),
         [
-            "6d9f24886c06548ab143b6cf9211ccdb81ac1372be0bbeb1a5726a0b2257c73e",
-            "a2f7ad5a3622eec0fcbb4e6e6ff34023498bfff2734bbae1f7dff75a19112da0",
+            "6261aa8f5edfd1352b68c0e5c52bf7fc1128320fdcd2621714d01b44ece8522e",
+            "5e9e851da54b7f2c238f32b6b271f16bb512c9759686a26cb4213a00a423cb74",
         ]
     );
 }

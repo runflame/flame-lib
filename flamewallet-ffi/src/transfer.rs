@@ -2,7 +2,8 @@
 
 use flamepayments::{InputSpec, OutputSpec, SpendAccount};
 use flamevm::{Limits, TxHeader};
-use rand::rngs::OsRng;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
 use zeroize::Zeroizing;
 
 use crate::contract;
@@ -155,9 +156,15 @@ pub(crate) fn build(
         locktime: request.locktime,
     };
     let limits = Limits { gas: request.gas };
-    let unsigned =
-        flamepayments::build_transfer(&specs, &outputs, request.fee, header, limits, &mut OsRng)
-            .map_err(FlameError::transfer)?;
+    let unsigned = flamepayments::build_transfer(
+        &specs,
+        &outputs,
+        request.fee,
+        header,
+        limits,
+        &mut UnwrapErr(SysRng),
+    )
+    .map_err(FlameError::transfer)?;
 
     let created = created(unsigned.log())?;
     let txid = unsigned.txid();
@@ -191,7 +198,7 @@ pub(crate) fn issue(account: &SpendAccount, request: IssueRequest) -> Result<Tra
         request.fee,
         header,
         limits,
-        &mut OsRng,
+        &mut UnwrapErr(SysRng),
     )
     .map_err(FlameError::transfer)?;
 

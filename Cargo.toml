@@ -28,25 +28,19 @@ members = [
 ]
 
 
-# The cryptography over decaf448 (Ed448-Goldilocks): an external workspace,
-# pinned to a commit like every git source here. The Ristretto crates of the
-# same names left this workspace with the move to 448.
+# The cryptography over decaf448 (Ed448-Goldilocks): an external workspace.
+# The Ristretto crates of the same names left this workspace with the move to
+# 448.
 [workspace.dependencies]
-decaf448 = { git = "https://github.com/runflame/flame448", rev = "5c6261b2920499676090b3c424c784ea317fa6c6", features = ["serde", "rand_core"] }
-bulletproofs = { git = "https://github.com/runflame/flame448", rev = "5c6261b2920499676090b3c424c784ea317fa6c6", features = ["yoloproofs"] }
-starsig = { git = "https://github.com/runflame/flame448", rev = "5c6261b2920499676090b3c424c784ea317fa6c6" }
-musig = { git = "https://github.com/runflame/flame448", rev = "5c6261b2920499676090b3c424c784ea317fa6c6" }
-spacesuit = { git = "https://github.com/runflame/flame448", rev = "5c6261b2920499676090b3c424c784ea317fa6c6" }
+decaf448 = { git = "https://github.com/runflame/flame448", rev = "d578107c057c77738787b1029575ebe0430abe96", features = ["serde", "rand_core"] }
+bulletproofs = { git = "https://github.com/runflame/flame448", rev = "d578107c057c77738787b1029575ebe0430abe96", features = ["yoloproofs"] }
+starsig = { git = "https://github.com/runflame/flame448", rev = "d578107c057c77738787b1029575ebe0430abe96" }
+musig = { git = "https://github.com/runflame/flame448", rev = "d578107c057c77738787b1029575ebe0430abe96" }
+spacesuit = { git = "https://github.com/runflame/flame448", rev = "d578107c057c77738787b1029575ebe0430abe96" }
 
-# Use the runflame fork of merlin to enable its `dynamic-labels`
-# feature — lifts the upstream `&'static [u8]` label restriction so
-# flamevm's `merlin` / `merlinwrite` / `merlinread` opcodes can pass
-# user-supplied `&[u8]` labels through to the transcript directly.
+# The Merlin of that workspace: STROBE-256 transcripts.
 [patch.crates-io]
-#
-# Pinned to a commit, like the bulletproofs fork: an unpinned git source is
-# whatever its default branch holds at resolve time.
-merlin = { git = "https://github.com/runflame/merlin", rev = "fcc51efb4fc0b47e1a004cfe3aef65f47c5612f0" }
+merlin = { git = "https://github.com/runflame/flame448", rev = "d578107c057c77738787b1029575ebe0430abe96" }
 
 # What the native bindings ship: `release` plus whole-program LTO and one
 # codegen unit, which is where proving time on a phone is won, and symbols

@@ -269,10 +269,10 @@ fn pinned_testnet_address() {
 
     assert_eq!(
         address.to_bech32(Network::Testnet),
-        "t1lf0mcscr4h8cl6xtd2luyvhuhfl6pdxsmmusrj4dq2ae7aeysx2fjxq7jt5py73p97wf5qvaep8jexpvzt2fks7q2y5nxvqmi12jsvat9q6dcsdtkykdxf3v0dk2lw97axz47kffyy0nwk3nhw3wttjyzahzk9mrt47ee2hlrna62muxy4x08ah526wyeh3crn"
+        "t143ey5jj8np6ua93k37lwx6y44qruan36kknuryqu0cmnpmxywx3a7rpr6e9gtfwx43gzk3ax83eqwlxa3e30hmyxvvq7gtf2i1ujgsz4xktk9mgyy6h27lje3dcyxgd0a86npq38km78fj6jgf29furqeveeqe9xcnkcn0wpurac4v42d67h7lz78zxut6xlvg"
     );
     assert_eq!(
         hex::encode(address.to_bytes()),
-        "fa5fbc4303adcf8fe8cb6abfc232fcba7fa0b4d0def901caad02bb9f7724819499181e92e8127a212f9c9a019dc84f2c982c12d49b43c05154a0ceaca0d37106aec4b34c98b1edb2bee2fba6157d64a4847cdd68ceee8b96b9105db8ac5d8d75f672abfc73ee95be189533cfdbd15a71"
+        "ac724a4a479875ce96368fbee36895a807cece3ab5a7c1901c7e3730ecc471a3df0c23d64a85a5c6ac502b47a63c72077cdd8e62fbec8663e4910154d65d8bb4109ababdf9662dc10c86bfa7d4c2089edbf1d32d49095153c1832cce41929b13b626f70783ee2acaa9baf5fdf178e237"
     );
 }

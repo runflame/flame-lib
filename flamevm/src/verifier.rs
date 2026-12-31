@@ -38,7 +38,7 @@ impl Verifier {
         let cs = r1cs::Verifier::new(Transcript::new(b"flamevm.r1cs"));
         Self {
             cs,
-            batch: musig::BatchVerifier::new(rand::thread_rng()),
+            batch: musig::BatchVerifier::new(rand::rng()),
         }
     }
 

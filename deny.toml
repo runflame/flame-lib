@@ -45,8 +45,7 @@ unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # What the VM builds on from git, and only that, each pinned to a `rev`:
-# the decaf448 stack and the Merlin fork.
+# the decaf448 stack, Merlin included.
 allow-git = [
     "https://github.com/runflame/flame448",
-    "https://github.com/runflame/merlin",
 ]

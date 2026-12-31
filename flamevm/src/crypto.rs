@@ -93,10 +93,9 @@ impl Point {
 /// value remains pointer-sized; code that owns a transcript directly can use
 /// `merlin::Transcript` without this wrapper. Non-copyable in VM semantics.
 ///
-/// User-supplied labels are passed directly to the underlying
-/// `Transcript` API. This relies on the `dynamic-labels` feature of
-/// the runflame fork of merlin (see workspace `[patch.crates-io]`),
-/// which relaxes the upstream `&'static [u8]` constraint to `&[u8]`.
+/// Merlin's own labels are fixed here. A label the script supplies is data,
+/// appended under `"label"` ahead of what it labels, so no script can write
+/// where a protocol's structure goes.
 ///
 /// Rust-`Clone` (duplicates the transcript state) — distinct from VM
 /// copyability, which `is_copyable` denies.
@@ -118,21 +117,23 @@ impl core::fmt::Debug for Merlin {
 }
 
 impl Merlin {
-    /// Creates a fresh transcript bound to `label`.
+    /// Creates a fresh transcript bound to `label`. Used by the
+    /// `transcript` opcode.
     pub fn new(label: &[u8]) -> Self {
-        Merlin {
-            transcript: Box::new(Transcript::new(label)),
-        }
+        let mut transcript = Box::new(Transcript::new(b"flamevm.transcript"));
+        transcript.append_message(b"label", label);
+        Merlin { transcript }
     }
 
     /// Appends `data` to the transcript under `label`. Used by the
-    /// `merlinwrite` opcode.
+    /// `twrite` opcode.
     pub fn write_bytes(&mut self, label: &[u8], data: &[u8]) {
-        self.transcript.append_message(label, data);
+        self.transcript.append_message(b"label", label);
+        self.transcript.append_message(b"data", data);
     }
 
     /// Squeezes `n` bytes of challenge from the transcript, tagged by
-    /// `label`. Used by the `merlinread` opcode.
+    /// `label`. Used by the `tread` opcode.
     pub fn read_bytes(&mut self, label: &[u8], n: usize) -> Vec<u8> {
         let mut out = vec![0u8; n];
         self.read_into(label, &mut out);
@@ -140,6 +141,7 @@ impl Merlin {
     }
 
     pub fn read_into(&mut self, label: &[u8], out: &mut [u8]) {
-        self.transcript.challenge_bytes(label, out);
+        self.transcript.append_message(b"label", label);
+        self.transcript.challenge_bytes(b"challenge", out);
     }
 }

@@ -569,7 +569,7 @@ fn signcall_explicit_sig_batch_verifies_correctly() {
     sign_t.append_message(b"msg", &msg_bytes);
     let signature = musig::Signature::sign(&mut sign_t, sk);
     // Verifier-side batch check.
-    let mut batch = musig::BatchVerifier::new(rand::thread_rng());
+    let mut batch = musig::BatchVerifier::new(rand::rng());
     let mut t = merlin::Transcript::new(b"flamevm.signcall");
     t.append_message(b"msg", &msg_bytes);
     let vk = musig::VerificationKey::from_compressed(vk_point);
@@ -597,7 +597,7 @@ fn signcall_tampered_sig_batch_rejects() {
     let mut bytes = sig.to_bytes();
     bytes[63] ^= 0x01;
 
-    let mut batch = musig::BatchVerifier::new(rand::thread_rng());
+    let mut batch = musig::BatchVerifier::new(rand::rng());
     let tampered = musig::Signature::from_bytes(bytes)
         .or_else(|_| {
             // If from_bytes rejects (non-canonical scalar), build by hand.

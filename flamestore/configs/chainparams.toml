@@ -34,5 +34,5 @@ network = "testnet"
 # Keep exactly one allocation, named by `address`: tests pin the address it
 # allocates to.
 [[genesis]]
-address = "t15r70rtkk79qczc8q5shd9s7eegmpju6r7da8eq6uthjrrs22fejyg4n0re322wsrvpsdpqaq395lppuc72luayxhjg92rm55i1e3fm3ck5warqkw3s0xe7zf4ny0gfh68ed38rz0z3sfgudlt6tn04k0hfshxuvemstgjjh9zztne3z5t550gkc08jtv9yypdq"
+address = "t1rnw9ael3mwf4sakp7u56cyst9wtqt4c4drr4q8qtvlxmsensps598ksk5gngfsd5k8shg0uz8q4k4srd3uvsxjlcnvttxeu2i1hqyg4uxny4zkhemr4pc2czs0pxscpzsgqhelrpm9hq7h8dvafqsqr4zr4vsqc6sv9jksmj7tjjp366q3836n84xmdg9s0ez6"
 qty_sparks = 1000000000000000000

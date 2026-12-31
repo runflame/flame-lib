@@ -175,10 +175,7 @@ fn op_decrypt_succeeds_on_matching_witness() {
     }
 
     // Drain the batch and confirm both deferred openings verify.
-    let batch = core::mem::replace(
-        &mut delegate.batch,
-        musig::BatchVerifier::new(rand::thread_rng()),
-    );
+    let batch = core::mem::replace(&mut delegate.batch, musig::BatchVerifier::new(rand::rng()));
     batch.verify().expect("batch verifies on correct witness");
 }
 
@@ -212,10 +209,7 @@ fn op_decrypt_rejects_wrong_witness() {
 
     // Drain the batch — wrong blinding means the deferred MSM doesn't
     // sum to identity. The verifier rejects.
-    let batch = core::mem::replace(
-        &mut delegate.batch,
-        musig::BatchVerifier::new(rand::thread_rng()),
-    );
+    let batch = core::mem::replace(&mut delegate.batch, musig::BatchVerifier::new(rand::rng()));
     batch
         .verify()
         .expect_err("batch must reject mismatched blinding");

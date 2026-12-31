@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use decaf448::decaf::CompressedDecaf;
 use flamekd::{Language, Mnemonic, ReceivingAddress, RecvKey, TrackingAddress, ViewKey};
 use flamepayments::{Account, AccountKey, ReceiveAccount, SpendAccount, ViewAccount};
-use rand::rngs::OsRng;
-use rand::RngCore;
+use rand::rngs::SysRng;
+use rand::TryRng;
 use zeroize::Zeroizing;
 
 use crate::convert::array;
@@ -64,7 +64,9 @@ pub fn generate_mnemonic(word_count: u8) -> Result<String, FlameError> {
     // Every 3 words carry 32 bits of entropy.
     let mut entropy = Zeroizing::new([0u8; 32]);
     let entropy = &mut entropy[..usize::from(word_count) / 3 * 4];
-    OsRng.fill_bytes(entropy);
+    SysRng
+        .try_fill_bytes(entropy)
+        .expect("the system gives randomness");
     let mnemonic = Mnemonic::from_entropy_in(Language::English, entropy).map_err(|error| {
         FlameError::InvalidMnemonic {
             reason: error.to_string(),
